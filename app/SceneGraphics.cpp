@@ -24,15 +24,12 @@ void scene::TestScene::addCustomGraphics() {
             assert(passData.depth.valid());
             assert(passData.out.valid());
             if(!passData.pipeline.valid()) {
-                passData.pipeline = renderer.reg().create();
-                passData.pipeline.name("grid_pipeline");
-                passData.pipeline.emplace<vk::Shader>(egn::makeShader(mDevice.device, "Grid.glsl"));
                 VkFormat format = egn::MAIN_IMAGE_INFO.imageInfo.format;
                 if(passData.out.contains<vk::Image>())
                     format = passData.out.get<vk::Image>().createInfo.image.format;
                 if(passData.out.contains<vk::ImageCreateInfo>()) 
                     format = passData.out.get<vk::ImageCreateInfo>().image.format;
-                vk::GraphicsPipelineCreateInfo pipelineCi{
+                passData.pipeline = egn::makePipeline(renderer.reg(), renderer.device().device, "Grid.glsl", {
                     .dynamicState = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR },
                     .input = {
                         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
@@ -52,10 +49,9 @@ void scene::TestScene::addCustomGraphics() {
                     .blending = {
                         .attachments = {egn::ALPHA_BLENDING},
                     },
-                };
-                passData.pipeline.emplace<vk::Pipeline>(vk::makePipeline(passData.pipeline.get<vk::Shader>(), { }, pipelineCi));
-                assert(passData.pipeline.get<vk::Pipeline>().valid);
+                });
             }
+            assert(passData.pipeline.valid());
         },
         [&](GridPassData &passData, VkCommandBuffer cb, void *pRenderer) {
             egn::PassData &renderer = *static_cast<egn::PassData *>(pRenderer);

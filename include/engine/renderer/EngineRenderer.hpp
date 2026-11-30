@@ -172,44 +172,59 @@ template <std::ranges::range T> inline uint64_t pushUniform(vk::RingBuffer &unif
     return offset;
 }
 enum class ShaderType { Glsl, Slang, Auto };
-inline vk::Shader makeShader(VkDevice device, std::string_view path, ShaderType type = ShaderType::Auto) {
-    if(type == ShaderType::Auto) {
-        auto ext = path.substr(path.find_last_of('.'));
+inline Entity makePipeline(Registry &reg, VkDevice device, std::string_view shaderPath, vk::GraphicsPipelineCreateInfo const &ci,
+    vk::PipelineLayoutCreateInfo layout = { }, ShaderType shaderType = ShaderType::Auto) {
+    if(shaderType == ShaderType::Auto) {
+        auto ext = shaderPath.substr(shaderPath.find_last_of('.'));
         if(ext == ".glsl") {
-            type = ShaderType::Glsl;
+            shaderType = ShaderType::Glsl;
         } else if(ext == ".slang") {
-            type = ShaderType::Slang;
+            shaderType = ShaderType::Slang;
         } else {
-            LOG_ERROR("Could not deduce shader type for extension \"{}\" in \"{}\"", ext, path);
+            LOG_ERROR("Could not deduce shader type for extension \"{}\" in \"{}\"", ext, shaderPath);
             return { };
         }
     }
-
-    auto shader = vk::makeShader({
-        .backend = type == ShaderType::Glsl ? vk::ShaderBackend::GLSL : vk::ShaderBackend::SLANG,
-        .src = "shaders/" + std::string(path),
-        .bin = "shaders-bin/" + std::string(path),
+    vk::ShaderCreateInfo shaderCI{
+        .backend = shaderType == ShaderType::Glsl ? vk::ShaderBackend::GLSL : vk::ShaderBackend::SLANG,
+        .src = "shaders/" + std::string(shaderPath),
+        .bin = "shaders-bin/" + std::string(shaderPath),
         .device = device,
         .includeDirs = { "shaders" },
         .systemIncludeDirs = { "shaders/lib" },
         .definitions = { },
         .debugInfo = true,
-    });
-    assert(shader.valid && "Krill issue");
+    };
 
-    return shader;
+    auto e = reg.create();
+    e.emplace<vk::Shader>(vk::makeShader(shaderCI));
+    if(!e.get<vk::Shader>().valid) {
+        LOG_ERROR("Failed to create shader!");
+        e.destroy();
+        return INVALID_ENTITY;
+    }
+    e.emplace<vk::Pipeline>(vk::makePipeline(e.get<vk::Shader>(), layout, ci));
+    if(!e.get<vk::Pipeline>().valid) {
+        LOG_ERROR("Failed to create pipeline!");
+        vk::destroy(e.get<vk::Shader>());
+        e.destroy();
+        return INVALID_ENTITY;
+    }
+    vk::allocateDescriptors(e.get<vk::Pipeline>());
+    e.name(shaderPath);
+    return e;
 }
-inline std::string dereference(rg::RenderGraphResourceBuilder const &graph, std::string const &name) {
+inline std::string rg_dereference(rg::RenderGraphResourceBuilder const &graph, std::string const &name) {
     return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name) : name;
 }
-inline std::string dereference(rg::RenderGraph const &graph, std::string const &name) {
+inline std::string rg_dereference(rg::RenderGraph const &graph, std::string const &name) {
     return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name).target : name;
 }
 inline void injectPass(rg::RenderPassBuilder &builder, std::string const &src, std::string const &dst, rg::ResourceTraits const &traits) {
-    auto target = dereference(*builder.resource(), src);
+    auto target = rg_dereference(*builder.resource(), src);
     builder->addAliasResource(dst, target);
-    builder.attachResourceRead({target, NO_BARRIER_TRAITS});
-    builder.attachResourceWrite({dst, traits});
+    builder.attachResourceRead({ target, NO_BARRIER_TRAITS });
+    builder.attachResourceWrite({ dst, traits });
     builder->addAliasResource(src, dst);
 }
 
