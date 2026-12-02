@@ -232,15 +232,6 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
 
     scene->setup(sReg);
 
-    // TODO: A better test render pipeline that uses all of the render graph features
-    // Multiple queues
-    // Complex pass dependencies
-    // Resource aliasing
-    // History resources
-    // Per frame in flight resource descriptors
-    // Compute buffers
-    // ---
-    // Draw scene to file as proof of concept.
     egn::IRenderer *renderer = nullptr;
     scene->setupRenderer(sReg, &renderer, swapchain.get<egn::vk::Device>());
 

@@ -223,8 +223,8 @@ inline std::string rg_dereference(rg::RenderGraph const &graph, std::string cons
 inline void injectPass(rg::RenderPassBuilder &builder, std::string const &src, std::string const &dst, rg::ResourceTraits const &traits) {
     auto target = rg_dereference(*builder.resource(), src);
     builder->addAliasResource(dst, target);
-    builder.attachResourceRead({ target, NO_BARRIER_TRAITS });
-    builder.attachResourceWrite({ dst, traits });
+    builder.addResourceRead({ target, NO_BARRIER_TRAITS });
+    builder.addResourceWrite({ dst, traits });
     builder->addAliasResource(src, dst);
 }
 

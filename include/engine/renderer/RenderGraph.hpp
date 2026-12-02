@@ -125,11 +125,28 @@ namespace _impl {
     bool setupRenderGraph(::egn::rg::RenderGraphBuilder const &, void *, RenderGraphImpl &);
 }
 
+struct RenderingAttachmentInfo {
+    std::string name;
+    VkAttachmentLoadOp loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    VkAttachmentStoreOp storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkClearValue clearValue = { };
+    VkResolveModeFlagBits resolveMode = VK_RESOLVE_MODE_NONE;
+    std::string resolveImage;
+};
+struct RenderingInfo {
+    VkRect2D renderArea;
+    std::vector<RenderingAttachmentInfo> colorAttachments;
+    RenderingAttachmentInfo depthAttachment;
+    RenderingAttachmentInfo stencilAttachment;
+    uint32_t layerCount = 0;
+    VkRenderingFlags flags;
+};
 class RenderPassBuilder {
 private:
     std::vector<ResourceReadUsage> mReads;
     std::vector<ResourceUsage> mWrites;
     std::vector<std::string> mExplicitDependencies;
+    std::optional<RenderingInfo> mRenderingInfo;
 
     RenderGraphResourceBuilder *mResourceBuilder = nullptr;
 public:
@@ -139,10 +156,11 @@ public:
         return resource();
     }
 
-    void attachResourceRead(ResourceReadUsage const &resource);
-    void attachResourceWrite(ResourceUsage const &resource);
+    void addResourceRead(ResourceReadUsage const &resource);
+    void addResourceWrite(ResourceUsage const &resource);
     /// @brief Tells the builder that the pass must be executed only after passName.
     void addExplicitDependency(std::string_view passName);
+    void addRenderingInfo(RenderingInfo const &info);
 
     std::vector<ResourceReadUsage> const &getReads() const;
     std::vector<ResourceUsage> const &getWrites() const;
@@ -159,6 +177,7 @@ public:
 
     virtual void const *data() const = 0;
     virtual void *data() = 0;
+    virtual size_t dataSize() = 0;
 
     virtual IRenderPassStorage *clone() = 0;
 };
@@ -201,6 +220,9 @@ public:
     inline void *data() override {
         return &mData;
     }
+    inline size_t dataSize() override {
+        return sizeof(T);
+    }
 };
 
 struct Barrier {
@@ -212,17 +234,21 @@ struct Barrier {
         uint32_t queueIndex = VK_QUEUE_FAMILY_IGNORED;
         VkAccessFlags2 access = VK_ACCESS_2_NONE;
         VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_NONE;
+
+        auto operator<=>(Scope const &) const = default;
+    };
+    struct Subrange {
+        VkImageSubresourceRange imageSubresourceRange;
+        VkDeviceSize bufferOffset;
+        VkDeviceSize bufferSize;
     };
 
     std::string resource;
     Scope src;
     Scope dst;
+    Subrange subrange;
 
-    VkImageSubresourceRange subresourceRange;
-    VkDeviceSize offset;
-    VkDeviceSize size;
-
-    inline VkImageMemoryBarrier2 getImageBarrier(RestrictedEntity<vk::Image> eResource) const {
+    inline  VkImageMemoryBarrier2 getImageBarrier(RestrictedEntity<vk::Image> eResource) const {
         auto const &image = eResource.get<vk::Image>();
         return {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -235,7 +261,7 @@ struct Barrier {
             .srcQueueFamilyIndex = src.queueIndex,
             .dstQueueFamilyIndex = dst.queueIndex,
             .image = image.image,
-            .subresourceRange = subresourceRange,
+            .subresourceRange = subrange.imageSubresourceRange,
         };
     }
     inline VkBufferMemoryBarrier2 getBufferBarrier(RestrictedEntity<vk::Buffer> eResource) const {
@@ -249,8 +275,8 @@ struct Barrier {
             .srcQueueFamilyIndex = src.queueIndex,
             .dstQueueFamilyIndex = dst.queueIndex,
             .buffer = buffer.buffer,
-            .offset = offset,
-            .size = size,
+            .offset = subrange.bufferOffset,
+            .size = subrange.bufferSize,
         };
     }
 };
@@ -263,6 +289,7 @@ struct RenderPass {
     std::vector<std::string> explicitPassDependents;
     std::vector<Barrier> barriers;
     VkQueueFlagBits queue;
+    RenderingInfo renderingInfo; // If queue == VK_QUEUE_GRAPHICS_BIT
     std::unique_ptr<IRenderPassStorage> storage;
 };
 

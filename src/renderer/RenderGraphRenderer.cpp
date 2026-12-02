@@ -66,5 +66,6 @@ void egn::RenderGraphRenderer::render(CommandBuffers &commandBuffers) {
         }
 
         pass->storage->render(passCB, mData);
+        memset(pass->storage->data(), 0, pass->storage->dataSize());
     }
 }

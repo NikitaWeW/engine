@@ -15,7 +15,7 @@ void scene::TestScene::addCustomGraphics() {
         "grid", VK_QUEUE_GRAPHICS_BIT,
         [&](rg::RenderPassBuilder &builder, void *) {
             egn::injectPass(builder, "main_image", "grid_main_image", egn::COLOR_ATTACHMENT_TRAITS);
-            builder.attachResourceRead({"gbuffer_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS});
+            builder.addResourceRead({"gbuffer_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS});
         },
         [&](GridPassData &passData, rg::RenderGraph const &result, void *pRenderer) {
             egn::PassData &renderer = *static_cast<egn::PassData *>(pRenderer);

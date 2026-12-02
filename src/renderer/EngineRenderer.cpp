@@ -108,11 +108,11 @@ static void setupGBufferPass(egn::rg::RenderPassBuilder &builder, void *pRendere
         .resizeToTarget = true, 
     });
 
-    builder.attachResourceWrite({ "gbuffer_render_albedo", egn::COLOR_ATTACHMENT_TRAITS });
-    builder.attachResourceWrite({ "gbuffer_render_position", egn::COLOR_ATTACHMENT_TRAITS });
-    builder.attachResourceWrite({ "gbuffer_render_normal", egn::COLOR_ATTACHMENT_TRAITS });
-    builder.attachResourceWrite({ "gbuffer_render_pbr", egn::COLOR_ATTACHMENT_TRAITS });
-    builder.attachResourceWrite({ "gbuffer_render_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_albedo", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_position", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_normal", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_pbr", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS });
 
     // Use these as inputs.
     // New passes can override these aliases to add post processing to the gbuffer.
@@ -405,11 +405,11 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
 
 static void setupLightingPass(egn::rg::RenderPassBuilder &builder, void *) {
     builder->addResource("lighting_out", MAIN_IMAGE_INFO);
-    builder.attachResourceRead({ "gbuffer_albedo", SHADER_COLOR_READ_TRAITS });
-    builder.attachResourceRead({ "gbuffer_position", SHADER_COLOR_READ_TRAITS });
-    builder.attachResourceRead({ "gbuffer_normal", SHADER_COLOR_READ_TRAITS });
-    builder.attachResourceRead({ "gbuffer_pbr", SHADER_COLOR_READ_TRAITS });
-    builder.attachResourceWrite({ "lighting_out", COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceRead({ "gbuffer_albedo", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_position", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_normal", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_pbr", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceWrite({ "lighting_out", COLOR_ATTACHMENT_TRAITS });
 
     builder->addAliasResource("main_image", "lighting_out");
 }
@@ -545,8 +545,8 @@ static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *p
 }
 
 static void setupBlitPass(egn::rg::RenderPassBuilder &builder, void *) {
-    builder.attachResourceRead({ "main_image", TRANSFER_SRC_TRAITS });
-    builder.attachResourceWrite({ "target", TRANSFER_DST_TRAITS });
+    builder.addResourceRead({ "main_image", TRANSFER_SRC_TRAITS });
+    builder.addResourceWrite({ "target", TRANSFER_DST_TRAITS });
 }
 static void compileBlitPass(swapchain_blit_data &passData, egn::rg::RenderGraph const &res, void *) {
     passData.target = res.getResource("target");
