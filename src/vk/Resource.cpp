@@ -1,5 +1,4 @@
-#include "engine/vk/Resource.hpp"
-#include "engine/vk/Utility.hpp"
+#include "engine/vk/vk.hpp"
 #include "engine/io/Logging.hpp"
 #include "vk_format_utils.h"
 

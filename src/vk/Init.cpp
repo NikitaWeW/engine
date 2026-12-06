@@ -1,5 +1,4 @@
-#include "engine/vk/Init.hpp"
-#include "engine/vk/Utility.hpp"
+#include "engine/vk/vk.hpp"
 #include "engine/io/Logging.hpp"
 #include "cpptrace/cpptrace.hpp"
 #include <set>

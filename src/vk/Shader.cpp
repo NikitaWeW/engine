@@ -1,5 +1,36 @@
-#include "engine/vk/Shader.hpp"
-#include "engine/vk/Utility.hpp"
+/*
+                   ..         :             Vulkan helper functionality.
+                 .+@-        =@#:           Copyright (c) 2026 Nikita Martynau 
+                -@@@.        =@@@*          https://opensource.org/license/mit 
+               *@@@%         =@@@@%.        insert git repo url here
+             .%@@@@%         +@@@@@@:                    
+             %@@@@@%         #@@@@@@@.      Custom GLSL preprocessor and glslang utility/wrapper.
+            #@@@@@@@.       .@@@@@@@@#      Allows to have all the stages in one file via the new #stage directive
+           =@@@@@@@@+       #@@@@@@@@@-     and manage spirv shader binaries.
+           @@@@@@@@@@+.   :#@@@@@@@@@@%                  
+          -@@@@@@@@@@@@##%@@@@@@@@@@@@@.    888    d8P   
+          +@@@@@@@@@@@@@@@@@@@@@@@@@@@@-    888   d8P    
+          *@@@@@@@@@@@@@@@@@@@@@@@@@@@@-    888  d8P     
+          +@@@@@@@@@@@@@@@@@@@@@@@@@@@@.    888d88K      
+          :@@@#+*%@@@@@@@@@@@@#**@@@@@#     8888888b     
+           #@#    -%@@@@@@@@*:   :@@@@.     888  Y88b    
+           .@@.    .%@@@@@@=     .@@@:      888   Y88b   
+            .%%:    *@@@@@@     :%@#.       888    Y88b  
+              +@#+=+@@@@@@@*--+%@%-   .-==:              
+               :+%@@@@@@@@@@@@%*-    :+=.-+-             
+               :-::-=+****++=-::---+***+-=+:             
+                .==-----------=+****+-:.-:               
+               .:--------=+=--==+=-                      
+             :==-:=================-.                    
+           .===:-=============-:=====-                   
+           :=-:====:===========-:======                  
+         .-+======--=====-:=====-:====:                  
+      :-++*+======:=======:======-==-.                   
+  .:===+=:.  .:---========-=====-:.                      
+:==-:.             :==:::..-=:                           
+ .                  --     :-                            
+*/
+#include "engine/vk/vk.hpp"
 #include "engine/io/Logging.hpp"
 #include "nlohmann/json.hpp"
 #include "engine/io/fs/NativeFilesystem.hpp"
@@ -8,6 +39,9 @@
 #include "glslang/Public/ShaderLang.h"
 #include "glslang/SPIRV/GlslangToSpv.h"
 #endif
+
+#include "spirv-tools/optimizer.hpp"
+#include "spirv-tools/libspirv.hpp"
 
 #ifdef SHADER_ENABLE_SLANG
 #include "slang.h"
@@ -293,6 +327,107 @@ static bool isOutdated(Shader &program, json const &metadata) {
 
     return outdated;
 }
+static void ltrim(std::string &s) {
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char ch) { return !std::isspace(ch); }));
+}
+static void rtrim(std::string &s) {
+    s.erase(std::find_if(s.rbegin(), s.rend(), [](unsigned char ch) { return !std::isspace(ch); }).base(), s.end());
+}
+// Thanks to https://stackoverflow.com/a/14266139
+static std::vector<std::string> split(std::string s, std::string const &delimiter) {
+    std::vector<std::string> tokens;
+    size_t pos = 0;
+    std::string token;
+    while((pos = s.find(delimiter)) != std::string::npos) {
+        token = s.substr(0, pos);
+        tokens.push_back(token);
+        s.erase(0, pos + delimiter.length());
+    }
+    tokens.push_back(s);
+
+    return tokens;
+}
+static void printUsage() {
+    std::vector<std::string> names;
+    for(auto const &[name, _] : gStageNameToVulkanEnum)
+        names.emplace_back(name);
+
+    LOG_ERROR("Usage: {} \"<stage name>\" \"[optional stage label (identify the stage)]\" -- declare a new shader stage", STAGE_IDENTIFIER);
+    LOG_ERROR("Valid stage names: {}", names);
+    LOG_ERROR("{} all will make a preamble for each shader", STAGE_IDENTIFIER);
+}
+static std::vector<ShaderStage> splitSources(std::string const &source, std::string const &srcPath) {
+    std::vector<ShaderStage> stages(1);
+    uint32_t currentStage = 0; // 0 - preamble
+    std::istringstream stream(source);
+
+    size_t lineNum = 1;
+    std::string line;
+    while(std::getline(stream, line)) {
+        auto directive = line.find_first_not_of(" \t");
+        if(directive != std::string::npos && line.compare(directive, STAGE_IDENTIFIER.size(), STAGE_IDENTIFIER) == 0) {
+            line = line.substr(directive + STAGE_IDENTIFIER.size());
+            auto tokens = split(line, "\" \"");
+            for(auto &token : tokens) {
+                ltrim(token);
+                rtrim(token);
+                std::erase(token, '\"');
+            }
+            if(tokens.empty() || tokens.size() > 2) {
+                LOG_ERROR("\"{}:{}\": invalid tokens!", srcPath, lineNum);
+                printUsage();
+                continue;
+            }
+
+            auto stageName = tokens[0];
+
+            if(gStageNameToVulkanEnum.find(stageName) != gStageNameToVulkanEnum.end()) {
+                auto stage = gStageNameToVulkanEnum.at(stageName);
+                if(stage == VK_SHADER_STAGE_ALL) {
+                    currentStage = 0;
+                } else {
+                    stages.emplace_back(ShaderStage{
+                        .sourceFile = srcPath,
+                        .stage = stage,
+                    });
+                    currentStage = stages.size() - 1;
+                }
+            } else {
+                LOG_ERROR("\"{}:{}\": unknown stage name: \"{}\"", srcPath, line, stageName);
+                printUsage();
+                continue;
+            }
+
+            stages[currentStage].source.append("#line " + std::to_string(lineNum) + " \"" + srcPath + "\"\n\n");
+            if(tokens.size() >= 2)
+                stages[currentStage].name = tokens[1];
+            // } else if(directive != std::string::npos && line.compare(directive, #version.size(), #version) == 0) {
+            //     stages[currentStage].source.insert(0, line + '\n' + preamble);
+            //     stages[currentStage].source.append("#line " + std::to_string(lineNum) + " \"" + srcPath + "\"\n\n");
+        } else {
+            stages[currentStage].source.append(line + '\n');
+        }
+
+        ++lineNum;
+    }
+
+    auto all = stages[0];
+    stages.erase(stages.begin()); // remove preamble
+    for(auto &stage : stages) {
+        stage.source.insert(0, all.source);
+
+        // move #version to top of the source
+        size_t versionPos = stage.source.find("#version");
+        if(versionPos != std::string::npos) {
+            auto lineSize = stage.source.find('\n', versionPos) - versionPos + 1;
+            auto version = stage.source.substr(versionPos, lineSize);
+            stage.source.erase(versionPos, lineSize);
+            stage.source.insert(0, version);
+        }
+    }
+
+    return stages;
+}
 static std::vector<ShaderStage> collectSources(Shader &program) {
     std::vector<ShaderStage> stages;
     assert(program.createInfo.filesystem);
@@ -307,16 +442,28 @@ static std::vector<ShaderStage> collectSources(Shader &program) {
         if(!extension.empty())
             extension.erase(0, 1);
 
-        if(!gExtensionToVulkanEnum.contains(extension)) {
+        auto stage = VK_SHADER_STAGE_FLAG_BITS_MAX_ENUM;
+        auto source = readFileString(fs, dirEntry.string());
+        
+        if(gExtensionToVulkanEnum.contains(extension)) {
+            stage = gExtensionToVulkanEnum.at(extension);
+        } else {
+            auto stages = splitSources(source, program.createInfo.src);
+            if(stages.size() == 1) {
+                source = stages[0].source;
+                stage = stages[0].stage;
+            }
+        }
+        if(stage == VK_SHADER_STAGE_FLAG_BITS_MAX_ENUM) {
             LOG_WARN("Unknown file in source tree \"{}\": \"{}\"", program.createInfo.src, dirEntry.string());
             continue;
         }
 
         stages.emplace_back(ShaderStage{
-            .source = readFileString(fs, dirEntry.string()),
+            .source = source,
             .name = dirEntry.stem(),
             .sourceFile = dirEntry.string(),
-            .stage = gExtensionToVulkanEnum.at(extension),
+            .stage = stage,
         });
     }
 
@@ -434,39 +581,6 @@ static bool createModules(Shader &program) {
 }
 
 #ifdef SHADER_ENABLE_GLSL
-// Thanks to https://stackoverflow.com/a/217605
-// Trim from the start (in place)
-static void ltrim(std::string &s) {
-    s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char ch) { return !std::isspace(ch); }));
-}
-// Thanks to https://stackoverflow.com/a/217605
-// Trim from the end (in place)
-static void rtrim(std::string &s) {
-    s.erase(std::find_if(s.rbegin(), s.rend(), [](unsigned char ch) { return !std::isspace(ch); }).base(), s.end());
-}
-// Thanks to https://stackoverflow.com/a/14266139
-static std::vector<std::string> split(std::string s, std::string const &delimiter) {
-    std::vector<std::string> tokens;
-    size_t pos = 0;
-    std::string token;
-    while((pos = s.find(delimiter)) != std::string::npos) {
-        token = s.substr(0, pos);
-        tokens.push_back(token);
-        s.erase(0, pos + delimiter.length());
-    }
-    tokens.push_back(s);
-
-    return tokens;
-}
-static void printUsage() {
-    std::vector<std::string> names;
-    for(auto const &[name, _] : gStageNameToVulkanEnum)
-        names.emplace_back(name);
-
-    LOG_ERROR("Usage: #stage \"<stage name>\" \"[optional stage label (identify the stage)]\" -- declare a new shader stage");
-    LOG_ERROR("Valid stage names: {}", names);
-    LOG_ERROR("#stage all will make a preamble for each shader");
-}
 class GlslIncluder : public DirStackFileIncluder, public glslang::TShader::Includer {
 public:
     GlslIncluder() = default;
@@ -654,79 +768,6 @@ static TBuiltInResource InitResources() {
 
     return Resources;
 }
-static std::vector<ShaderStage> splitGlslSources(Shader &program) {
-    std::vector<ShaderStage> stages(1);
-    uint32_t currentStage = 0; // 0 - preamble
-    auto source = readFileString(program.createInfo.filesystem, program.createInfo.src);
-    std::istringstream stream(source);
-
-    size_t lineNum = 1;
-    std::string line;
-    while(std::getline(stream, line)) {
-        auto directive = line.find_first_not_of(" \t");
-        if(directive != std::string::npos && line.compare(directive, STAGE_IDENTIFIER.size(), STAGE_IDENTIFIER) == 0) {
-            line = line.substr(directive + STAGE_IDENTIFIER.size());
-            auto tokens = split(line, "\" \"");
-            for(auto &token : tokens) {
-                ltrim(token);
-                rtrim(token);
-                std::erase(token, '\"');
-            }
-            if(tokens.empty() || tokens.size() > 2) {
-                LOG_ERROR("\"{}:{}\": invalid tokens!", program.createInfo.src, lineNum);
-                printUsage();
-                continue;
-            }
-
-            auto stageName = tokens[0];
-
-            if(gStageNameToVulkanEnum.find(stageName) != gStageNameToVulkanEnum.end()) {
-                auto stage = gStageNameToVulkanEnum.at(stageName);
-                if(stage == VK_SHADER_STAGE_ALL) {
-                    currentStage = 0;
-                } else {
-                    stages.emplace_back(ShaderStage{
-                        .sourceFile = program.createInfo.src,
-                        .stage = stage,
-                    });
-                    currentStage = stages.size() - 1;
-                }
-            } else {
-                LOG_ERROR("\"{}:{}\": unknown stage name: \"{}\"", program.createInfo.src, line, stageName);
-                printUsage();
-                continue;
-            }
-
-            stages[currentStage].source.append("#line " + std::to_string(lineNum) + " \"" + program.createInfo.src + "\"\n\n");
-            if(tokens.size() >= 2)
-                stages[currentStage].name = tokens[1];
-            // } else if(directive != std::string::npos && line.compare(directive, #version.size(), #version) == 0) {
-            //     stages[currentStage].source.insert(0, line + '\n' + preamble);
-            //     stages[currentStage].source.append("#line " + std::to_string(lineNum) + " \"" + program.createInfo.src + "\"\n\n");
-        } else {
-            stages[currentStage].source.append(line + '\n');
-        }
-
-        ++lineNum;
-    }
-
-    auto all = stages[0];
-    stages.erase(stages.begin()); // remove preamble
-    for(auto &stage : stages) {
-        stage.source.insert(0, all.source);
-
-        // move #version to top of the source
-        size_t versionPos = stage.source.find("#version");
-        if(versionPos != std::string::npos) {
-            auto lineSize = stage.source.find('\n', versionPos) - versionPos + 1;
-            auto version = stage.source.substr(versionPos, lineSize);
-            stage.source.erase(versionPos, lineSize);
-            stage.source.insert(0, version);
-        }
-    }
-
-    return stages;
-}
 static bool compileGlsl(Shader &program, std::vector<std::string> &outIncludes) {
     [[maybe_unused]] static class GlslangProcess {
     public:
@@ -756,7 +797,11 @@ static bool compileGlsl(Shader &program, std::vector<std::string> &outIncludes) 
     if(fs->isDirectory(program.createInfo.src)) {
         sources = collectSources(program);
     } else {
-        sources = splitGlslSources(program);
+        sources = splitSources(readFileString(program.createInfo.filesystem, program.createInfo.src), program.createInfo.src);
+        if(sources.empty()) {
+            LOG_ERROR("No stages provided for \"{}\", use {}!", program.createInfo.src, STAGE_IDENTIFIER);
+            return false;
+        }
     }
 
     std::string preamble;

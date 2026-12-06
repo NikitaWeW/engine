@@ -1,7 +1,6 @@
 #include "engine/io/Logging.hpp"
-#include "engine/vk/Init.hpp"
-#include "engine/vk/Utility.hpp"
-#include "engine/vk/Resource.hpp"
+#include "engine/vk/vk.hpp"
+
 using namespace egn::vk;
 
 static VkExtent2D chooseExtent(VkSurfaceCapabilitiesKHR capabilities, VkExtent2D size) {

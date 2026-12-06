@@ -1,7 +1,6 @@
 // WARNING: nested spaghetti code incoming (works on hopes and dreams, or not)
 
-#include "engine/vk/Pipeline.hpp"
-#include "engine/vk/Utility.hpp"
+#include "engine/vk/vk.hpp"
 #include "engine/io/Logging.hpp"
 
 using namespace egn::vk;

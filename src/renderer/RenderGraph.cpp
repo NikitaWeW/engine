@@ -682,16 +682,22 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
     }
 }
 static bool isCompatible(RenderGraphImageCreateInfo const &first, RenderGraphImageCreateInfo const &second) {
+    // clang-format on
     return // oh god here we go again
-        first.resizeToTarget == second.resizeToTarget && vecEquals(first.resizeRatio, second.resizeRatio) &&
-        first.imageInfo.imageType == second.imageInfo.imageType && first.imageInfo.format == second.imageInfo.format &&
-        (first.resizeToTarget || (first.imageInfo.dimensions.width == second.imageInfo.dimensions.width &&
-                                     first.imageInfo.dimensions.height == second.imageInfo.dimensions.height &&
-                                     first.imageInfo.dimensions.depth == second.imageInfo.dimensions.depth &&
-                                     first.imageInfo.dimensions.mipLevels == second.imageInfo.dimensions.mipLevels &&
-                                     first.imageInfo.dimensions.arrayLayers == second.imageInfo.dimensions.arrayLayers &&
-                                     first.imageInfo.dimensions.samples == second.imageInfo.dimensions.samples)) &&
-        (first.imageInfo.sampler.flags & second.imageInfo.sampler.flags) && first.imageInfo.sampler.magFilter == second.imageInfo.sampler.magFilter &&
+        first.resizeToTarget == second.resizeToTarget && 
+        (!first.resizeToTarget || vecEquals(first.resizeRatio, second.resizeRatio)) &&
+        first.imageInfo.imageType == second.imageInfo.imageType && 
+        first.imageInfo.format == second.imageInfo.format &&
+        (first.resizeToTarget || (
+            first.imageInfo.dimensions.width == second.imageInfo.dimensions.width &&
+            first.imageInfo.dimensions.height == second.imageInfo.dimensions.height &&
+            first.imageInfo.dimensions.depth == second.imageInfo.dimensions.depth &&
+            first.imageInfo.dimensions.mipLevels == second.imageInfo.dimensions.mipLevels &&
+            first.imageInfo.dimensions.arrayLayers == second.imageInfo.dimensions.arrayLayers &&
+            first.imageInfo.dimensions.samples == second.imageInfo.dimensions.samples)
+        ) &&
+        (first.imageInfo.sampler.flags & second.imageInfo.sampler.flags) && 
+        first.imageInfo.sampler.magFilter == second.imageInfo.sampler.magFilter &&
         first.imageInfo.sampler.minFilter == second.imageInfo.sampler.minFilter &&
         first.imageInfo.sampler.mipmapMode == second.imageInfo.sampler.mipmapMode && // still... going...
         first.imageInfo.sampler.addressModeU == second.imageInfo.sampler.addressModeU &&
@@ -709,6 +715,7 @@ static bool isCompatible(RenderGraphImageCreateInfo const &first, RenderGraphIma
         std::abs(first.imageInfo.sampler.customBorderColor.b - second.imageInfo.sampler.customBorderColor.b) <= 1e-6 &&
         std::abs(first.imageInfo.sampler.customBorderColor.a - second.imageInfo.sampler.customBorderColor.a) <= 1e-6 &&
         first.imageInfo.sampler.unnormalizedCoordinates == second.imageInfo.sampler.unnormalizedCoordinates;
+    // clang-format off
 } // let's never do THAT again...
 // Additionally checks the type of an external resource
 static RenderGraphResourceCreateInfo::Type getResourceType(RestrictedEntity<ResourceAllocationInfo> e) {
@@ -991,8 +998,7 @@ struct ResourceState {
                 continue;
             }
 
-            // ...
-
+            
         }
         newState.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope);
 
@@ -1018,6 +1024,7 @@ static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
 
     RG_LOG_TRACE("Placing barriers");
 
+    // FIXME: what about placeholders? (FUCK...)
     std::unordered_map<Entity, ResourceState> lastScope;
     for(auto const &passName : renderGraph.passStack) {
         auto const &pass = renderGraph.passes.at(passName);
