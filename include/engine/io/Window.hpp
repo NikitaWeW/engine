@@ -6,8 +6,7 @@
 #include "GLFW/glfw3.h"
 
 #include "engine/dsa/ECS.hpp"
-#include "engine/vk/vulkan.h"
-#include "engine/vk/Init.hpp"
+#include "engine/vk/vk.hpp"
 
 namespace egn {
 

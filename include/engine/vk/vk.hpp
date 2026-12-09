@@ -2,6 +2,8 @@
 Vulkan primitives.
 */
 
+#pragma once
+
 #include "vulkan.h"
 
 #ifndef DONT_CHECK_VK_RESULT

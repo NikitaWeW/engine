@@ -684,20 +684,15 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
 static bool isCompatible(RenderGraphImageCreateInfo const &first, RenderGraphImageCreateInfo const &second) {
     // clang-format on
     return // oh god here we go again
-        first.resizeToTarget == second.resizeToTarget && 
-        (!first.resizeToTarget || vecEquals(first.resizeRatio, second.resizeRatio)) &&
-        first.imageInfo.imageType == second.imageInfo.imageType && 
-        first.imageInfo.format == second.imageInfo.format &&
-        (first.resizeToTarget || (
-            first.imageInfo.dimensions.width == second.imageInfo.dimensions.width &&
-            first.imageInfo.dimensions.height == second.imageInfo.dimensions.height &&
-            first.imageInfo.dimensions.depth == second.imageInfo.dimensions.depth &&
-            first.imageInfo.dimensions.mipLevels == second.imageInfo.dimensions.mipLevels &&
-            first.imageInfo.dimensions.arrayLayers == second.imageInfo.dimensions.arrayLayers &&
-            first.imageInfo.dimensions.samples == second.imageInfo.dimensions.samples)
-        ) &&
-        (first.imageInfo.sampler.flags & second.imageInfo.sampler.flags) && 
-        first.imageInfo.sampler.magFilter == second.imageInfo.sampler.magFilter &&
+        first.resizeToTarget == second.resizeToTarget && (!first.resizeToTarget || vecEquals(first.resizeRatio, second.resizeRatio)) &&
+        first.imageInfo.imageType == second.imageInfo.imageType && first.imageInfo.format == second.imageInfo.format &&
+        (first.resizeToTarget || (first.imageInfo.dimensions.width == second.imageInfo.dimensions.width &&
+                                     first.imageInfo.dimensions.height == second.imageInfo.dimensions.height &&
+                                     first.imageInfo.dimensions.depth == second.imageInfo.dimensions.depth &&
+                                     first.imageInfo.dimensions.mipLevels == second.imageInfo.dimensions.mipLevels &&
+                                     first.imageInfo.dimensions.arrayLayers == second.imageInfo.dimensions.arrayLayers &&
+                                     first.imageInfo.dimensions.samples == second.imageInfo.dimensions.samples)) &&
+        (first.imageInfo.sampler.flags & second.imageInfo.sampler.flags) && first.imageInfo.sampler.magFilter == second.imageInfo.sampler.magFilter &&
         first.imageInfo.sampler.minFilter == second.imageInfo.sampler.minFilter &&
         first.imageInfo.sampler.mipmapMode == second.imageInfo.sampler.mipmapMode && // still... going...
         first.imageInfo.sampler.addressModeU == second.imageInfo.sampler.addressModeU &&
@@ -928,6 +923,7 @@ static bool isRead(VkAccessFlags2 flags) {
     }
 }
 // Splits overlapping resource subranges 
+// A complex solution to a hypothetical problem
 struct ResourceState {
     struct State {
         Barrier::Subrange subrange;
@@ -936,22 +932,21 @@ struct ResourceState {
     Entity resource;
     std::vector<State> states;
 
-    void transition(VkDeviceSize newRangeBegin, VkDeviceSize newRangeEnd, Barrier::Scope const &newScope) {
+    void transition(VkDeviceSize newRangeBegin, VkDeviceSize newRangeEnd, Barrier::Scope const &newScope, std::vector<State> &oldStates) {
         std::vector<State> newState;
         newState.reserve(states.size() * 2);
         for(auto const &state : states) {
             auto begin = state.subrange.bufferOffset;
             auto end = (state.subrange.bufferSize == VK_WHOLE_SIZE) ? UINT64_MAX : (begin + state.subrange.bufferSize);
 
+            // Not touched
             if(end <= newRangeBegin || newRangeEnd <= begin) {
                 newState.emplace_back(state);
                 continue;
             }
-            if(newRangeBegin <= begin || end <= newRangeEnd) {
-                continue;
-            }
 
-            if(newRangeBegin < end) {
+            // Split untouched left 
+            if(newRangeBegin < end && begin <= newRangeBegin) {
                 newState.emplace_back(
                     Barrier::Subrange{
                         .bufferOffset = begin,
@@ -960,7 +955,8 @@ struct ResourceState {
                     state.scope
                 );
             }
-            if(begin < newRangeEnd) {
+            // Split untouched right
+            if(begin < newRangeEnd && end <= newRangeEnd) {
                 newState.emplace_back(
                     Barrier::Subrange{
                         .bufferOffset = newRangeEnd,
@@ -969,6 +965,13 @@ struct ResourceState {
                     state.scope
                 );
             }
+
+            State changingState{
+                .scope = state.scope
+            };
+            changingState.subrange.bufferOffset = glm::max(newRangeBegin, begin);
+            changingState.subrange.bufferSize = glm::min(newRangeEnd, end) - changingState.subrange.bufferOffset;
+            oldStates.emplace_back(std::move(changingState));
         }
         newState.emplace_back(
             Barrier::Subrange{
@@ -980,42 +983,127 @@ struct ResourceState {
 
         states = std::move(newState);
     }
-    void transition(VkImageSubresourceRange const &newRange, Barrier::Scope const &newScope) {
-        auto newMipBegin = newRange.baseMipLevel;
-        auto newMipEnd = newRange.baseMipLevel + newRange.levelCount;
-        auto newArrBegin = newRange.baseArrayLayer;
-        auto newArrEnd = newRange.baseArrayLayer + newRange.layerCount;
+    void transition(VkImageSubresourceRange const &newRange, Barrier::Scope const &newScope, std::vector<State> &oldStates) {
+        auto x11 = newRange.baseMipLevel;
+        auto y11 = newRange.baseMipLevel + newRange.levelCount;
+        auto x21 = newRange.baseArrayLayer;
+        auto y21 = newRange.baseArrayLayer + newRange.layerCount;
         std::vector<State> newState;
         newState.reserve(states.size() * 2);
         for(auto const &state : states) {
-            auto mipBegin = state.subrange.imageSubresourceRange.baseMipLevel;
-            auto mipEnd = state.subrange.imageSubresourceRange.baseMipLevel + state.subrange.imageSubresourceRange.levelCount;
-            auto arrBegin = state.subrange.imageSubresourceRange.baseArrayLayer;
-            auto arrEnd = state.subrange.imageSubresourceRange.baseArrayLayer + state.subrange.imageSubresourceRange.layerCount;
+            auto x12 = state.subrange.imageSubresourceRange.baseMipLevel;
+            auto y12 = state.subrange.imageSubresourceRange.baseMipLevel + state.subrange.imageSubresourceRange.levelCount;
+            auto x22 = state.subrange.imageSubresourceRange.baseArrayLayer;
+            auto y22 = state.subrange.imageSubresourceRange.baseArrayLayer + state.subrange.imageSubresourceRange.layerCount;
 
-            if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 && mipEnd <= newMipBegin && newMipEnd <= mipBegin && arrEnd <= newArrBegin && newArrEnd <= arrBegin) {
+            // Not touched
+            if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 && (y12 <= x11 || y11 <= x12 || y22 <= x21 || y21 <= x22)) {
                 newState.emplace_back(state);
                 continue;
             }
 
-            
+            // Split in this kind of aperture way:
+            // +--+--+--+--+
+            // |   2    |  |
+            // +--+--+--+3 +
+            // |  |=====|  |
+            // +1 +--+--+--+
+            // |  |   4    |
+            // +--+--+--+--+
+
+            // (1)
+            if(x11 < x12) {
+                newState.emplace_back(
+                    Barrier::Subrange{
+                        .imageSubresourceRange = {
+                            .aspectMask = state.subrange.imageSubresourceRange.aspectMask,
+                            .baseMipLevel = x11,
+                            .levelCount = x12 - x11,
+                            .baseArrayLayer = y11,
+                            .layerCount = glm::min(y21, y22) - y11,
+                        }
+                    },
+                    state.scope
+                );
+            }
+            // (2)
+            if(y21 < y22) {
+                newState.emplace_back(
+                    Barrier::Subrange{
+                        .imageSubresourceRange = {
+                            .aspectMask = state.subrange.imageSubresourceRange.aspectMask,
+                            .baseMipLevel = x11,
+                            .levelCount = glm::min(x21, x22) - x11,
+                            .baseArrayLayer = y21,
+                            .layerCount = y22 - y21,
+                        }
+                    },
+                    state.scope
+                );
+            }
+            // (3)
+            if(x21 < x22) {
+                newState.emplace_back(
+                    Barrier::Subrange{
+                        .imageSubresourceRange = {
+                            .aspectMask = state.subrange.imageSubresourceRange.aspectMask,
+                            .baseMipLevel = x21,
+                            .levelCount = x22 - x21,
+                            .baseArrayLayer = glm::max(y11, y12),
+                            .layerCount = y22 - glm::max(y11, y12),
+                        }
+                    },
+                    state.scope
+                );
+            }
+            // (4)
+            if(y11 < y12) {
+                newState.emplace_back(
+                    Barrier::Subrange{
+                        .imageSubresourceRange = {
+                            .aspectMask = state.subrange.imageSubresourceRange.aspectMask,
+                            .baseMipLevel = glm::max(x11, x12),
+                            .levelCount = x22 - glm::max(x11, x12),
+                            .baseArrayLayer = y11,
+                            .layerCount = y12 - y11,
+                        }
+                    },
+                    state.scope
+                );
+            }
+
+            // Split center aspect mask
+            // Flip bits that are on for both masks
+            if(state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) {
+                auto &aspectMask = newState.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope).subrange.imageSubresourceRange.aspectMask;
+                aspectMask = state.subrange.imageSubresourceRange.aspectMask ^ (state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask);
+            }
+
+            State changingState{
+                .subrange = {
+                    .imageSubresourceRange {
+                        .aspectMask = newRange.aspectMask,
+                        .baseMipLevel = glm::max(x11, x12),
+                        .levelCount = glm::min(x21, x22) - glm::max(x11, x12),
+                        .baseArrayLayer = glm::max(y11, y12),
+                        .layerCount = glm::min(y21, y22) - glm::max(y11, y12),
+                    }
+                },
+                .scope = state.scope
+            };
+            // changingState.subrange.imageSubresourceRange = glm::max(newRangeBegin, begin);
+            oldStates.emplace_back(std::move(changingState));
         }
         newState.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope);
 
         states = std::move(newState);
     }
-    void transition(Barrier::Subrange const &range, Barrier::Scope const &scope) {
+    void transition(Barrier::Subrange const &range, Barrier::Scope const &scope, std::vector<State> &oldStates) {
         if(scope.imageUsage) {
-            transition(range.imageSubresourceRange, scope);
+            transition(range.imageSubresourceRange, scope, oldStates);
         } else if(scope.bufferUsage) {
-            transition(range.bufferOffset, range.bufferOffset + range.bufferSize, scope);
+            transition(range.bufferOffset, range.bufferOffset + range.bufferSize, scope, oldStates);
         }
-    }
-    std::pair<Barrier::Scope, bool> get(VkDeviceSize rangeBegin, VkDeviceSize rangeEnd) {
-
-    }
-    std::pair<Barrier::Scope, bool> get(VkImageSubresourceRange range) {
-
     }
 };
 

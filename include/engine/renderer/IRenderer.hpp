@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/dsa/ECS.hpp"
-#include "engine/vk/Resource.hpp"
+#include "engine/vk/vk.hpp"
 #include <unordered_set>
 
 namespace egn {
