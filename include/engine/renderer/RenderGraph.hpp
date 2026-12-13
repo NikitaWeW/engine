@@ -71,6 +71,7 @@ struct RenderGraphExternalResourceInfo {
     Entity eResource;
 };
 // Component
+// External resource don't have it.
 struct RenderGraphResource { };
 // Component, added to entities that were used by destroyed render graphs but themselves are not destroyed yet.
 // Adding this component to the resource allows new render graphs to use it instead of allocating new ones.
@@ -334,35 +335,43 @@ public:
     void clear();
 };
 
-struct ResourceInfo {
-    std::string name;
-
-    Entity eResource;
-    RenderGraphResourceCreateInfo ci;
-
+struct RenderGraphResourceUsage {
     // Indices in the pass stack
     uint lifetimeBegin = std::numeric_limits<uint>::max();
     uint lifetimeEnd = 0;
 
-    std::vector<std::string> aliased;
     std::vector<ResourceReadUsage> read;
     ResourceUsage written;
 };
+struct RenderGraphResourceInfo {
+    std::string name;
+
+    uint32_t physicalResourceId = 0;
+    RenderGraphResourceCreateInfo ci;
+
+    std::vector<std::string> aliased;
+    RenderGraphResourceUsage usage;
+};
 struct AliasResourceInfo {
     std::string name;
-    std::string target;
-    std::string realTarget;
+    std::string target; // May be another alias.
+    std::string realTarget; // Is definitely not an alias.
 
-    std::vector<ResourceReadUsage> read;
-    ResourceUsage written;
+    RenderGraphResourceUsage usage;
+};
+struct PhysicalResourceInfo {
+    uint32_t index = 0;
+    Entity resource;
+    // Without the aliases
+    std::vector<std::string> used; 
 };
 
 /// @brief Executable render graph.
 class RenderGraph {
 private:
-    struct RenderGraphImpl *mImpl = nullptr;
+    struct _impl::RenderGraphImpl *mImpl = nullptr;
 public:
-    RenderGraph(RenderGraphImpl *data = nullptr); // data could be nullptr for invalid render graphs.
+    RenderGraph(_impl::RenderGraphImpl *data = nullptr); // data could be nullptr for invalid render graphs.
     RenderGraph(RenderGraph const &) = delete;
     RenderGraph &operator=(RenderGraph const &) = delete;
     RenderGraph(RenderGraph &&);
@@ -372,33 +381,24 @@ public:
     /// @brief Returns true of the render graph is valid.
     bool valid() const;
 
-    /// @brief Set the external resource.
-    /// Must be called for external resources that had invalid entities at creation time.
+    /// @brief Set the external resource's physical resource.
     /// Overrides the previous resource entity if called multiple times.
+    /// Automatically re-assigns physical resource id.
     bool setResource(std::string const &name, Entity eResource);
 
-    /// @brief Get the entity associated with the resource.
-    /// Multiple resources may have the same entity reused.
-    /// Returns an invalid entity if the resource is not found.
-    Entity getResource(std::string const &name) const;
-
-    enum class ResourceType { External, Image, Buffer, Alias };
-    /// @throws If the render graph does not contain the resource.
-    ResourceType getResourceType(std::string const &name) const;
-
-    /// @brief Get the names of the passes that read from the resource.
-    /// @throws If the render graph does not contain the resource.
-    std::vector<ResourceReadUsage> const &getResourceRead(std::string const &name) const;
-
-    /// @brief Get the name of the pass that write to the resource, empty if no write.
-    /// @throws If the render graph does not contain the resource.
-    ResourceUsage const &getResourceWrite(std::string const &name) const;
+    /// @brief Sets the resource behind all the aliased resources.
+    /// Overrides the previous resource entity if called multiple times.
+    /// Does not re-assign the physical resource id's.
+    bool setResource(uint32_t const &id, Entity eResource);
 
     /// @brief Returns all resources used by this render graph (not aliases).
-    std::unordered_map<std::string, ResourceInfo> const &getResources() const;
-
+    std::unordered_map<std::string, RenderGraphResourceInfo> const &getResources() const;
+    
     /// @brief Returns all alias resources used by this render graph.
     std::unordered_map<std::string, AliasResourceInfo> const &getAliasResources() const;
+    
+    /// @brief Returns all physical resources.
+    std::unordered_map<uint32_t, PhysicalResourceInfo> const &getPhysicalResources() const;
 
     /// @brief Get the render pass information.
     RenderPass const *getPass(std::string const &name) const;

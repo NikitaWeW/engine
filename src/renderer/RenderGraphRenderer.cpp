@@ -1,6 +1,7 @@
 #include "engine/renderer/RenderGraphRenderer.hpp"
 
 void egn::RenderGraphRenderer::build() {
+    // Reuse old resources
     if(mRenderGraph.valid()) {
         for(auto const &[name, resource] : mRenderGraph.getResources()) {
             if(resource.ci.type == rg::RenderGraphResourceCreateInfo::Image) {
