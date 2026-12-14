@@ -274,17 +274,23 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
     vkCmdBeginRendering(cb, &renderingInfo);
 
     VkViewport vp{
-        .x = 0,
-        .y = 0,
-        .width = static_cast<float>(extent.width),
-        .height = static_cast<float>(extent.height),
+        .x = static_cast<float>(renderer.camera().get<egn::Camera3D>().viewport.offset.x),
+        .y = static_cast<float>(renderer.camera().get<egn::Camera3D>().viewport.offset.y),
+        .width = static_cast<float>(renderer.camera().get<egn::Camera3D>().viewport.extent.x),
+        .height = static_cast<float>(renderer.camera().get<egn::Camera3D>().viewport.extent.y),
         .minDepth = 0.0f,
         .maxDepth = 1.0f,
     };
     vkCmdSetViewport(cb, 0, 1, &vp);
     VkRect2D scissor{
-        .offset = { 0, 0 },
-        .extent{ .width = extent.width, .height = extent.height },
+        .offset = { 
+            .x = static_cast<int32_t>(renderer.camera().get<egn::Camera3D>().scissor.offset.x),
+            .y = static_cast<int32_t>(renderer.camera().get<egn::Camera3D>().scissor.offset.y),
+        },
+        .extent{ 
+            .width = renderer.camera().get<egn::Camera3D>().scissor.extent.x,
+            .height = renderer.camera().get<egn::Camera3D>().scissor.extent.y,
+        },
     };
     vkCmdSetScissor(cb, 0, 1, &scissor);
 

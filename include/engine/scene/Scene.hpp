@@ -7,10 +7,16 @@
 
 namespace egn {
 
+struct Rect2D {
+    glm::uvec2 offset;
+    glm::uvec2 extent;
+};
 /// Wh.. thats IT?
 struct Camera3D {
     glm::mat4 projMat;
     glm::mat4 viewMat;
+    Rect2D viewport;
+    Rect2D scissor;
 };
 
 struct ImageFormat {

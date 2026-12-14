@@ -1,5 +1,5 @@
 #include "Scene.hpp"
-#include "Controller.hpp"
+#include "Camera.hpp"
 #include "ModelUtils.hpp"
 
 #include "engine/renderer/EngineRenderer.hpp"
@@ -86,7 +86,7 @@ void scene::TestScene::setup(egn::Registry &reg) {
 
     assert(reg.view<MainWindow>().smallSize() == 1);
     auto window = *reg.view<MainWindow>().begin();
-    mCamera = Controller::createCamera(window, { 0, 2, 4 }, { 0, 0, 0 });
+    mCamera = ControlledCamera::create(window, { 0, 2, 4 }, { 0, 0, 0 });
     mEventListener = reg.create<egn::WindowEventListener>();
     mEventListener.get<egn::WindowEventListener>().window = window;
 }
@@ -181,7 +181,7 @@ void scene::TestScene::update(egn::Registry &reg, float deltatime) {
 
     updateHotkeys(reg);
     cycleAnimations(reg);
-    mController.update(reg, deltatime);
+    ControlledCamera::update(reg, deltatime);
     PositionedCamera::update(reg);
 
     for(auto e : reg.view<egn::ModelInstance, egn::CurrentAnimation>()) {

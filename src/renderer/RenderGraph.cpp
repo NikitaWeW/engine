@@ -71,7 +71,7 @@ struct egn::rg::_impl::RenderGraphImpl {
     Registry *reg = nullptr;
     vk::QueueFamilies queueFamilies;
 
-    std::unordered_set<Entity> resourcePool;
+    std::unordered_set<uint32_t> resourcePool;
     std::unordered_map<std::string, NodeState> nodeState;
     std::unordered_map<std::string, RenderPass> passes;
     std::unordered_map<std::string, RenderGraphResourceInfo> resources;
@@ -294,9 +294,10 @@ std::string egn::rg::dumpGraphviz(RenderGraph const &graph, int indent, Graphviz
             if(graph.getAliasResources().contains(info.name)) {
                 info.name = graph.getAliasResources().at(info.name).realTarget;
             }
+            auto const &resource = graph.getResources().at(info.name);
             ss << newline(indent)
                << fmt::format("\"{}\" -> \"{}\" [label=\"{}\"]{}",
-                      graph.getResources().at(info.name).usage.written.name,
+                      resource.usage.used.at(resource.usage.written.index).name,
                       passName,
                       info.name,
                       edgeAttributes);
@@ -346,27 +347,29 @@ bool egn::rg::_impl::setupRenderGraph(RenderGraphBuilder const &builder, void *d
             RG_LOG_TRACE("  Writes {} {}", name, string_VkAccessFlags2(traits.access));
             auto &resourceInfo = renderGraph.resources[name];
 
-            if(!resourceInfo.usage.written.name.empty()) {
+            if(resourceInfo.usage.written.index != -1) {
                 LOG_ERROR("Cannot write to resource \"{}\" more than once!(error in pass \"{}\")", name, renderGraphPass.name);
                 return false;
             }
             resourceInfo.name = name;
-            resourceInfo.usage.written = { renderGraphPass.name, traits };
+            resourceInfo.usage.written.index = resourceInfo.usage.used.size();
+            resourceInfo.usage.used.emplace_back(renderGraphPass.name, traits);
 
             renderGraphPass.writes.emplace_back(name, traits);
         }
         for(auto const &info : passBuilder.getReads()) {
             RG_LOG_TRACE("  Reads {} {}", info.name, string_VkAccessFlags2(info.traits.access));
             auto &resourceInfo = renderGraph.resources[info.name];
-            if(resourceInfo.usage.written.name == renderGraphPass.name) {
-                LOG_ERROR("Cannot read and write to the same resource \"{}\". Use different names!(error in pass \"{}\")",
+            if(resourceInfo.usage.used.at(resourceInfo.usage.written.index).name == renderGraphPass.name) {
+                LOG_ERROR("Cannot read and write to the same resource \"{}\". Use different names! (error in pass \"{}\")",
                     info.name,
                     renderGraphPass.name);
                 return false;
             }
 
             resourceInfo.name = info.name;
-            resourceInfo.usage.read.emplace_back(renderGraphPass.name, info.traits);
+            resourceInfo.usage.read.emplace_back(resourceInfo.usage.used.size(), info.history);
+            resourceInfo.usage.used.emplace_back(renderGraphPass.name, info.traits);
 
             renderGraphPass.reads.emplace_back(info.name, info.traits);
         }
@@ -480,6 +483,8 @@ bool egn::rg::_impl::setupRenderGraph(RenderGraphBuilder const &builder, void *d
     return true;
 }
 
+// Traverse the DAG
+// Bunch of noodles because the render graph is stored in a complex manner, bummer!
 static bool processPass(std::string const &passName, _impl::RenderGraphImpl &renderGraph, uint depth, bool backtrack = false) {
     ZoneScoped;
 
@@ -532,6 +537,30 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
 
     RG_LOG_TRACE("Processing pass \"{}\"", pass.name);
 
+    // Process passes that read from history resources
+    for(auto const &write : pass.writes) {
+        auto const &resource = renderGraph.getRes(write.name);
+        for(auto const &dependent : resource.usage.read) {
+            if(dependent.history) {
+                auto const &name = resource.usage.used.at(dependent.index).name;
+                if(name != pass.name) {
+                    processPass(name, renderGraph, depth, true);
+                }
+            }
+        }
+        for(auto const &aliasName : resource.aliased) {
+            auto const &alias = renderGraph.getAlias(aliasName);
+            for(auto const &dependent : alias.usage.read) {
+                if(dependent.history) {
+                    auto const &name = resource.usage.used.at(dependent.index).name;
+                    if(name != pass.name) {
+                        processPass(name, renderGraph, depth, true);
+                    }
+                }
+            }
+        }
+    }
+
     // Process dependencies
     for(auto const &resource : pass.reads) {
         RG_LOG_TRACE("  \"{}\" reads \"{}\" {} history {}",
@@ -541,28 +570,28 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
             resource.history);
         if(renderGraph.isAlias(resource.name)) {
             auto const &info = renderGraph.getAlias(resource.name);
-            if(info.usage.written.name.empty()) {
-                auto const &realDependency = renderGraph.getRes(info.realTarget).usage.written.name;
-                if(realDependency.empty()) {
-                    RG_LOG_TRACE("  \"{}\" reads \"{}\" {} history {}, but neither \"{}\" nor \"{}\" are written!",
+            if(info.usage.written.index == -1) {
+                auto const &realResource = renderGraph.getRes(info.realTarget);
+                auto const &realDependency = realResource.usage.written.index;
+                if(realDependency == -1) {
+                    RG_LOG_TRACE("  \"{}\" reads \"{}\" {} history {}, but neither alias \"{}\" nor aliased resource is written!",
                         pass.name,
                         resource.name,
                         string_VkAccessFlags2(resource.traits.access),
                         resource.history,
-                        info.usage.written.name,
                         info.realTarget);
                 }
-                if(!processPass(realDependency, renderGraph, depth - 1, true)) {
+                if(!processPass(realResource.usage.used.at(realDependency).name, renderGraph, depth - 1, true)) {
                     return false;
                 }
             } else {
-                if(!processPass(info.usage.written.name, renderGraph, depth - 1, true)) {
+                if(!processPass(info.usage.used.at(info.usage.written.index).name, renderGraph, depth - 1, true)) {
                     return false;
                 }
             }
         } else {
             auto const &info = renderGraph.getRes(resource.name);
-            if(!processPass(info.usage.written.name, renderGraph, depth - 1, true)) {
+            if(!processPass(info.usage.used.at(info.usage.written.index).name, renderGraph, depth - 1, true)) {
                 return false;
             }
         }
@@ -592,14 +621,14 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
         if(renderGraph.isAlias(resource.name)) {
             auto const &info = renderGraph.getAlias(resource.name);
             for(auto const &dependency : info.usage.read)
-                if(!processPass(dependency.name, renderGraph, depth - 1, backtrack))
+                if(!processPass(info.usage.used.at(dependency.index).name, renderGraph, depth - 1, backtrack))
                     return false;
 
             // Process passes that read from the actual resource
             // If there is no pass that writes directly to it
             auto const &target = renderGraph.getRes(info.realTarget);
             for(auto const &dependency : target.usage.read)
-                if(!processPass(dependency.name, renderGraph, depth - 1, backtrack))
+                if(!processPass(info.usage.used.at(dependency.index).name, renderGraph, depth - 1, backtrack))
                     return false;
 
             for(auto const &alias : target.aliased) {
@@ -609,14 +638,14 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
                 }
 
                 for(auto const &dependent : aliasInfo.usage.read) {
-                    if(!processPass(dependent.name, renderGraph, depth - 1, backtrack))
+                    if(!processPass(info.usage.used.at(dependent.index).name, renderGraph, depth - 1, backtrack))
                         return false;
                 }
             }
         } else {
             auto const &info = renderGraph.getRes(resource.name);
             for(auto const &dependent : info.usage.read) {
-                if(!processPass(dependent.name, renderGraph, depth - 1, backtrack))
+                if(!processPass(info.usage.used.at(dependent.index).name, renderGraph, depth - 1, backtrack))
                     return false;
             }
             for(auto const &alias : info.aliased) {
@@ -626,7 +655,7 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
                 }
 
                 for(auto const &dependent : aliasInfo.usage.read) {
-                    if(!processPass(dependent.name, renderGraph, depth - 1, backtrack))
+                    if(!processPass(info.usage.used.at(dependent.index).name, renderGraph, depth - 1, backtrack))
                         return false;
                 }
             }
@@ -645,21 +674,21 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
 
     for(auto &[_, resource] : renderGraph.resources) {
         for(auto const &dependency : resource.usage.read) {
-            auto const &pass = renderGraph.passes.at(dependency.name);
+            auto const &pass = renderGraph.passes.at(resource.usage.used.at(dependency.index).name);
             resource.usage.lifetimeEnd = std::max(resource.usage.lifetimeEnd, pass.index);
         }
-        if(!resource.usage.written.name.empty()) {
-            auto const &pass = renderGraph.passes.at(resource.usage.written.name);
+        if(resource.usage.written.index == -1) {
+            auto const &pass = renderGraph.passes.at(resource.usage.used.at(resource.usage.written.index).name);
             resource.usage.lifetimeBegin = std::min(resource.usage.lifetimeBegin, pass.index);
         }
         for(auto const &alias : resource.aliased) {
             auto const &info = renderGraph.getAlias(alias);
             for(auto const &dependency : info.usage.read) {
-                auto const &pass = renderGraph.passes.at(dependency.name);
+                auto const &pass = renderGraph.passes.at(info.usage.used.at(dependency.index).name);
                 resource.usage.lifetimeEnd = std::max(resource.usage.lifetimeEnd, pass.index);
             }
-            if(!info.usage.written.name.empty()) {
-                auto const &pass = renderGraph.passes.at(resource.usage.written.name);
+            if(info.usage.written.index == -1) {
+                auto const &pass = renderGraph.passes.at(resource.usage.used.at(resource.usage.written.index).name);
                 resource.usage.lifetimeBegin = std::min(resource.usage.lifetimeBegin, pass.index);
             }
         }
@@ -729,12 +758,12 @@ static bool isResourceCompatible(Entity e, RenderGraphResourceCreateInfo const &
 
     return true;
 }
-#pragma error
-static Entity findPoolResource(RenderGraphResourceCreateInfo const &ci, _impl::RenderGraphImpl &renderGraph, VkImageUsageFlags usage = 0) {
+static uint32_t findPoolResource(RenderGraphResourceCreateInfo const &ci, _impl::RenderGraphImpl &renderGraph, VkImageUsageFlags usage = 0) {
     ZoneScoped;
 
     for(auto poolRes : renderGraph.resourcePool) {
-        if(isResourceCompatible(poolRes, ci, usage)) {
+        auto const &physical = renderGraph.physicalResources.at(poolRes);
+        if(isResourceCompatible(physical.resource, ci, usage)) {
             renderGraph.resourcePool.erase(poolRes);
             return poolRes;
         }
@@ -742,12 +771,14 @@ static Entity findPoolResource(RenderGraphResourceCreateInfo const &ci, _impl::R
     if(renderGraph.reg) {
         for(auto freeRes : renderGraph.reg->view<RenderGraphUnusedResource>()) {
             if(isResourceCompatible(freeRes, ci, usage)) {
+                freeRes.erase<RenderGraphUnusedResource>();
+                // emplace new physical resource entry
                 return freeRes;
             }
         }
     }
 
-    return Entity();
+    return 0;
 }
 static void aliasResources(_impl::RenderGraphImpl &renderGraph) {
     ZoneScoped;
@@ -1169,7 +1200,7 @@ static ResourceStates findHistoryResources(_impl::RenderGraphImpl const &renderG
                 continue;
             }
 
-            result[resource.physicalResourceId] = processHistoryResource()
+            result[resource.physicalResourceId] = processHistoryResource(renderGraph.physicalResources.at(resource.physicalResourceId), renderGraph);
         }
     }
 
@@ -1180,7 +1211,9 @@ static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
 
     RG_LOG_TRACE("Placing barriers");
 
-    std::map<uint32_t, ResourceState1> resourceState;
+    ResourceStates historyState = findHistoryResources(renderGraph);
+
+    ResourceStates resourceState;
     for(auto const &passName : renderGraph.passStack) {
         auto &pass = renderGraph.passes.at(passName);
         pass.barriers.reserve(pass.reads.size() + pass.writes.size());
@@ -1192,18 +1225,6 @@ static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
                 continue;
             }
             auto const &resource = renderGraph.getRes(info.name);
-            Barrier::Subrange range = {
-                .imageSubresourceRange = info.traits.imageTraits.subresourceRange,
-                .bufferOffset = info.traits.bufferTraits.offset,
-                .bufferSize = info.traits.bufferTraits.size,
-            };
-            // This is bullshit
-            // If info.history then the resource is accessed for the first time.
-            // The src state is just the last pass that read or wrote to this resource
-            // !! The ResourceUsage is per aliased resource, per physical resource usage is neededs !!
-            // Just store it in a map from entity to some internal struct
-            auto prevState = info.history ? getLastResourceUsage(resource.physicalResourceId, renderGraph) : resourceState[resource.physicalResourceId];
-
             Barrier::Scope newState = {
                 .layout = info.traits.imageTraits.layout,
                 .imageUsage = info.traits.imageTraits.usage,
@@ -1212,6 +1233,12 @@ static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
                 .access = info.traits.access,
                 .stages = info.traits.stages,
             };
+            Barrier::Subrange range = {
+                .imageSubresourceRange = info.traits.imageTraits.subresourceRange,
+                .bufferOffset = info.traits.bufferTraits.offset,
+                .bufferSize = info.traits.bufferTraits.size,
+            };
+            auto prevState = info.history ? historyState.at(resource.physicalResourceId) : resourceState[resource.physicalResourceId];
 
             // Cull duplicate RaR barriers
             if(newState == prevState && isRead(newState.access)) {

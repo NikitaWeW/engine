@@ -1,13 +1,14 @@
-#include "Controller.hpp"
+#include "Camera.hpp"
 #include "engine/io/Logging.hpp"
 #include "engine/io/Window.hpp"
 #include "engine/scene/Scene.hpp"
+#include "GLFW/glfw3.h"
 
-egn::Entity Controller::createCamera(egn::RestrictedEntity<egn::Window> window, glm::vec3 pos, glm::vec3 target) {
+egn::Entity ControlledCamera::create(egn::RestrictedEntity<egn::Window> window, glm::vec3 pos, glm::vec3 target) {
     auto e = window.reg().create();
     auto up = glm::abs(glm::dot(glm::normalize(target - pos), glm::vec3{ 0, 1, 0 })) > 0.99 ? glm::vec3{ 1, 0, 0 } : glm::vec3{ 0, 1, 0 };
     auto q = glm::quat_cast(glm::lookAt(pos, target, up));
-    e.emplace<Controller::Camera>() = {
+    e.emplace<ControlledCamera>() = {
         .window = window,
     };
     e.emplace<PositionedCamera>() = {
@@ -28,11 +29,11 @@ static void updateOrientation(glm::vec2 offset, glm::quat &q) {
         q = { newOrientation };
 }
 
-void Controller::update(egn::Registry &reg, float dt) {
-    for(egn::Entity eCamera : reg.view<Controller::Camera, egn::WindowEventListener>()) {
+void ControlledCamera::update(egn::Registry &reg, float dt) {
+    for(egn::Entity eCamera : reg.view<ControlledCamera, egn::WindowEventListener>()) {
         auto &engineCamera = eCamera.get<egn::Camera3D>();
         auto &cameraPosition = eCamera.get<PositionedCamera>();
-        auto &camera = eCamera.get<Controller::Camera>();
+        auto &camera = eCamera.get<ControlledCamera>();
         auto &listener = eCamera.get<egn::WindowEventListener>();
         auto &window = camera.window.get<egn::Window>();
 
@@ -103,6 +104,9 @@ void Controller::update(egn::Registry &reg, float dt) {
         }
 
         cameraPosition.ratio = (float) window.size.x / (float) window.size.y;
+
+        engineCamera.viewport.extent = window.size - engineCamera.viewport.offset;
+        engineCamera.scissor.extent = window.size - engineCamera.scissor.offset;
 
         ////////////////////////////////////////////////////////////////////////////////////////////////////
         // camera.viewMat =

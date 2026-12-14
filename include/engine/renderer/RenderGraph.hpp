@@ -336,12 +336,24 @@ public:
 };
 
 struct RenderGraphResourceUsage {
+    struct Read {
+        // Into the used vector
+        int32_t index = -1;
+        bool history = false;
+    };
+    struct Write {
+        int32_t index = -1;
+    };
+
     // Indices in the pass stack
     uint lifetimeBegin = std::numeric_limits<uint>::max();
     uint lifetimeEnd = 0;
 
-    std::vector<ResourceReadUsage> read;
-    ResourceUsage written;
+    // Sorted chronologically
+    std::vector<ResourceUsage> used;
+
+    std::vector<Read> read;
+    Write written;
 };
 struct RenderGraphResourceInfo {
     std::string name;
@@ -362,7 +374,7 @@ struct AliasResourceInfo {
 struct PhysicalResourceInfo {
     uint32_t index = 0;
     Entity resource;
-    // Without the aliases
+    // Without the aliases, sorted chronologically
     std::vector<std::string> used; 
 };
 
@@ -405,6 +417,17 @@ public:
 
     /// @brief Get the execution order of the passes
     std::vector<std::string> const &getPassStack() const;
+
+    /// @brief Helper for getting the physical resource by its alias
+    inline Entity getResource(std::string const &name) const {
+        if(getAliasResources().contains(name)) {
+            return getPhysicalResources().at(getResources().at(getAliasResources().at(name).realTarget).physicalResourceId).resource;
+        } else if(getResources().contains(name)) {
+            return getPhysicalResources().at(getResources().at(name).physicalResourceId).resource;
+        } else {
+            return INVALID_ENTITY;
+        }
+    }
 };
 
 /// @brief Duh.

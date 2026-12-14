@@ -1,7 +1,7 @@
 #pragma once
-#include "Controller.hpp"
 #include "engine/dsa/ECS.hpp"
 #include "engine/renderer/EngineRenderer.hpp"
+#include "Camera.hpp"
 
 namespace scene {
 
@@ -18,7 +18,6 @@ public:
 
 class TestScene : public IScene {
 protected:
-    Controller mController;
     egn::Entity mEventListener;
     egn::Entity mCamera;
     std::unique_ptr<egn::EngineRenderer> mRenderer;
