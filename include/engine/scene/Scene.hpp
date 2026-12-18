@@ -1,5 +1,5 @@
 #pragma once
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/ECS.hpp"
 #include "engine/dsa/EaseFunctions.hpp"
 #include "glm/gtc/quaternion.hpp"
 #include <string>

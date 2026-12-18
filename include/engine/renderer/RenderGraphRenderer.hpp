@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/renderer/IRenderer.hpp"
-#include "engine/renderer/RenderGraph.hpp"
+#include "engine/core/RenderGraph.hpp"
 
 namespace egn {
 

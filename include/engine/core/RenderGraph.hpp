@@ -1,7 +1,7 @@
 #pragma once
 
-#include "engine/vk/vk.hpp"
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/vk.hpp"
+#include "engine/core/ECS.hpp"
 
 namespace egn::rg {
 
@@ -420,13 +420,14 @@ public:
 
     /// @brief Helper for getting the physical resource by its alias
     inline Entity getResource(std::string const &name) const {
+        uint32_t id = 0;
         if(getAliasResources().contains(name)) {
-            return getPhysicalResources().at(getResources().at(getAliasResources().at(name).realTarget).physicalResourceId).resource;
+            id = getResources().at(getAliasResources().at(name).realTarget).physicalResourceId;
         } else if(getResources().contains(name)) {
-            return getPhysicalResources().at(getResources().at(name).physicalResourceId).resource;
-        } else {
-            return INVALID_ENTITY;
-        }
+            id = getResources().at(name).physicalResourceId;
+        } 
+        
+        return id ? getPhysicalResources().at(id).resource : INVALID_ENTITY;
     }
 };
 

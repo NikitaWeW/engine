@@ -214,14 +214,8 @@ inline Entity makePipeline(Registry &reg, VkDevice device, std::string_view shad
     e.name(shaderPath);
     return e;
 }
-inline std::string rg_dereference(rg::RenderGraphResourceBuilder const &graph, std::string const &name) {
-    return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name) : name;
-}
-inline std::string rg_dereference(rg::RenderGraph const &graph, std::string const &name) {
-    return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name).target : name;
-}
 inline void injectPass(rg::RenderPassBuilder &builder, std::string const &src, std::string const &dst, rg::ResourceTraits const &traits) {
-    auto target = rg_dereference(*builder.resource(), src);
+    auto target = builder->getAliasResources().contains(src) ? builder->getAliasResources().at(src) : src;
     builder->addAliasResource(dst, target);
     builder.addResourceRead({ target, NO_BARRIER_TRAITS });
     builder.addResourceWrite({ dst, traits });

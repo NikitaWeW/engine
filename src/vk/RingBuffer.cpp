@@ -1,5 +1,4 @@
-#include "engine/vk/RingBuffer.hpp"
-#include "engine/vk/Resource.hpp"
+#include "engine/core/vk.hpp"
 #include "engine/io/Logging.hpp"
 #include "engine/renderer/ResourceManager.hpp" // ResourceDirty
 

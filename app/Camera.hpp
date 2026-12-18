@@ -1,6 +1,6 @@
 #pragma once
 #include "glm/gtc/quaternion.hpp"
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/ECS.hpp"
 #include "engine/io/Window.hpp"
 
 struct PositionedCamera {

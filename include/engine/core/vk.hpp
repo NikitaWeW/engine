@@ -21,7 +21,7 @@ extern std::string _sChkLastFileLine;
 
 #include "spirv_reflect.h"
 
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/ECS.hpp"
 #include "engine/io/Filesystem.hpp" 
 
 namespace egn::vk {

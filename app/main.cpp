@@ -3,15 +3,15 @@
 
 #include "engine/renderer/ResourceManager.hpp"
 #include "engine/scene/Scene.hpp"
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/ECS.hpp"
 #include "cpptrace/from_current.hpp"
 #include "engine/scene/Loaders.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/vk.hpp"
 
 #include "engine/io/Logging.hpp"
 #include "engine/renderer/Renderdoc.hpp"
 #include "engine/renderer/RenderGraphRenderer.hpp"
-#include "engine/renderer/RenderGraph.hpp"
+#include "engine/core/RenderGraph.hpp"
 #include "engine/scene/Scene.hpp"
 
 #include "tracy/Tracy.hpp"
@@ -494,7 +494,7 @@ int main(int argc, char **argv) {
     struct tm *now = localtime(&t);
     char buffer[80];
     strftime(buffer, 80, "%Y%m%d%H%M%S.log", now);
-    initLogger("tmp/logs/main_" + std::string(buffer));
+    initLogger("tmp/logs/main_" + std::string(buffer), "tmp/latest.log");
 
     VulkanFinalizer vulkanFinalizer;
     CPPTRACE_TRY {

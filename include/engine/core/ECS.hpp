@@ -1,5 +1,3 @@
-// TODO: merge this into the engine
-
 #pragma once
 #include <cstdint>
 #include <mutex>
@@ -7,7 +5,7 @@
 #include <shared_mutex>
 #include <functional>
 #include <string_view>
-#include "Exception.hpp"
+#include "engine/dsa/Exception.hpp"
 #include "engine/dsa/Algorithm.hpp"
 
 namespace egn {

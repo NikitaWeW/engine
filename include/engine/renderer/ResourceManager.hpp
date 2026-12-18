@@ -3,7 +3,7 @@
 #pragma once
 #include "engine/scene/Scene.hpp"
 #include "engine/scene/Loaders.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/vk.hpp"
 
 namespace egn {
 

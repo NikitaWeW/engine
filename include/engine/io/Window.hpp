@@ -5,8 +5,8 @@
 #include "glm/glm.hpp"
 #include "GLFW/glfw3.h"
 
-#include "engine/dsa/ECS.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/ECS.hpp"
+#include "engine/core/vk.hpp"
 
 namespace egn {
 

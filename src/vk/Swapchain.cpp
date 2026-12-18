@@ -1,5 +1,5 @@
 #include "engine/io/Logging.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/vk.hpp"
 
 using namespace egn::vk;
 

@@ -1,6 +1,6 @@
 #pragma once
-#include "engine/dsa/ECS.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/ECS.hpp"
+#include "engine/core/vk.hpp"
 #include <unordered_set>
 
 namespace egn {
@@ -22,15 +22,16 @@ struct CommandBuffers {
     }
 };
 
-/// Who wanna rewrite the entire renderer?
+/// Anyone wants to rewrite the entire renderer?
 class IRenderer {
 public:
     virtual ~IRenderer() = default;
 
     /// Prepares for the frame (update resources, etc.)
-    virtual void preFrame([[maybe_unused]] RestrictedEntity<vk::Image> target, [[maybe_unused]] uint frameIndex) = 0;
+    /// @param frameIndex The index of the frame in flight, not the actual continuous frame.
+    virtual void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex) = 0;
 
-    /// Renders the target given by preFrame.
+    /// Records the rendering of the target given by preFrame to these command buffers.
     virtual void render(CommandBuffers &commandBuffers) = 0;
 };
 

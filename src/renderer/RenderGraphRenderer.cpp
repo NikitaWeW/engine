@@ -5,7 +5,7 @@ void egn::RenderGraphRenderer::build() {
     if(mRenderGraph.valid()) {
         for(auto const &[name, resource] : mRenderGraph.getResources()) {
             if(resource.ci.type == rg::RenderGraphResourceCreateInfo::Image) {
-                Entity(resource.eResource).try_emplace<rg::RenderGraphUnusedResource>();
+                Entity(mRenderGraph.getPhysicalResources().at(resource.physicalResourceId).resource).try_emplace<rg::RenderGraphUnusedResource>();
             }
         }
     }
@@ -67,6 +67,5 @@ void egn::RenderGraphRenderer::render(CommandBuffers &commandBuffers) {
         }
 
         pass->storage->render(passCB, mData);
-        memset(pass->storage->data(), 0, pass->storage->dataSize());
     }
 }

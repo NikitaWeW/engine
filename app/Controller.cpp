@@ -105,8 +105,8 @@ void ControlledCamera::update(egn::Registry &reg, float dt) {
 
         cameraPosition.ratio = (float) window.size.x / (float) window.size.y;
 
-        engineCamera.viewport.extent = window.size - engineCamera.viewport.offset;
-        engineCamera.scissor.extent = window.size - engineCamera.scissor.offset;
+        engineCamera.viewport.extent = glm::max(glm::ivec2(0), static_cast<glm::ivec2>(window.size) - 2 * static_cast<glm::ivec2>(engineCamera.viewport.offset));
+        engineCamera.scissor.extent = glm::max(glm::ivec2(0), static_cast<glm::ivec2>(window.size) - 2 * static_cast<glm::ivec2>(engineCamera.scissor.offset));
 
         ////////////////////////////////////////////////////////////////////////////////////////////////////
         // camera.viewMat =
