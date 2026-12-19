@@ -1,3 +1,6 @@
+// No gen ai.
+// Every line written by hand.
+
 #include "engine/core/RenderGraph.hpp"
 #include "tracy/Tracy.hpp"
 
@@ -695,7 +698,7 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
     }
 }
 static bool isCompatible(RenderGraphImageCreateInfo const &first, RenderGraphImageCreateInfo const &second) {
-    // clang-format on
+    // clang-format off
     return // oh god here we go again
         first.resizeToTarget == second.resizeToTarget && (!first.resizeToTarget || vecEquals(first.resizeRatio, second.resizeRatio)) &&
         first.imageInfo.imageType == second.imageInfo.imageType && first.imageInfo.format == second.imageInfo.format &&
@@ -723,7 +726,7 @@ static bool isCompatible(RenderGraphImageCreateInfo const &first, RenderGraphIma
         std::abs(first.imageInfo.sampler.customBorderColor.b - second.imageInfo.sampler.customBorderColor.b) <= 1e-6 &&
         std::abs(first.imageInfo.sampler.customBorderColor.a - second.imageInfo.sampler.customBorderColor.a) <= 1e-6 &&
         first.imageInfo.sampler.unnormalizedCoordinates == second.imageInfo.sampler.unnormalizedCoordinates;
-    // clang-format off
+    // clang-format on
 } // let's never do THAT again...
 // Additionally checks the type of an external resource
 static RenderGraphResourceCreateInfo::Type getResourceType(RestrictedEntity<ResourceAllocationInfo> e) {
@@ -813,24 +816,26 @@ static void aliasResources(_impl::RenderGraphImpl &renderGraph) {
                     physicalResource.index = resource.physicalResourceId;
                     physicalResource.resource = renderGraph.reg->create(resource.ci);
                     physicalResource.resource.name(resourceName);
-                    RG_LOG_TRACE("    Adding new pool resource {} -> {} for {} {}", physicalResource.index, physicalResource.resource, resourceName, string_VkAccessFlagBits2(traits.access));
+                    RG_LOG_TRACE("    Adding new pool resource {} -> {} for {} {}",
+                        physicalResource.index,
+                        physicalResource.resource,
+                        resourceName,
+                        string_VkAccessFlagBits2(traits.access));
                 } else {
                     auto &physicalResource = renderGraph.physicalResources.at(resource.physicalResourceId);
                     physicalResource.resource.name(std::string(physicalResource.resource.name()) + "," + resourceName);
-                    RG_LOG_TRACE("    Found pool resource {} -> {} for resource {} {}", 
-                        physicalResource.index, 
-                        physicalResource.resource, 
-                        resourceName, 
+                    RG_LOG_TRACE("    Found pool resource {} -> {} for resource {} {}",
+                        physicalResource.index,
+                        physicalResource.resource,
+                        resourceName,
                         string_VkAccessFlagBits2(traits.access));
                 }
             }
             auto &physicalResource = renderGraph.physicalResources.at(resource.physicalResourceId);
             physicalResource.used.emplace_back(resource.name);
-            
-            physicalResource.resource.try_emplace<ResourceAllocationInfo>(ResourceAllocationInfo{ .ci = resource.ci });
-            physicalResource.resource.try_emplace<PlzAllocate>();
 
-            auto &allocInfo = physicalResource.resource.get<ResourceAllocationInfo>();
+            physicalResource.resource.try_emplace<PlzAllocate>();
+            auto &allocInfo = physicalResource.resource.try_emplace<ResourceAllocationInfo>(ResourceAllocationInfo{ .ci = resource.ci });
             allocInfo.imageUsage |= traits.imageTraits.usage;
             allocInfo.bufferUsage |= traits.bufferTraits.usage;
             allocInfo.bufferSize = std::max<VkDeviceSize>(allocInfo.bufferSize, traits.bufferTraits.size + traits.bufferTraits.offset);
@@ -875,7 +880,7 @@ static void sortResourceUsage(_impl::RenderGraphImpl &renderGraph) {
         for(auto const &usage : pass.reads) {
             auto const &res = renderGraph.getRes(usage.name);
             auto &physical = renderGraph.physicalResources.at(res.physicalResourceId);
-            auto it = std::find_if(physical.used.begin(), physical.used.end(), [&](auto const &e){ return e == res.name; });
+            auto it = std::find_if(physical.used.begin(), physical.used.end(), [&](auto const &e) { return e == res.name; });
             assert(it != physical.used.end());
             auto &used = resourceUsage[physical.index];
             // Check against sorting the same resource but aliased more than once.
@@ -888,18 +893,20 @@ static void sortResourceUsage(_impl::RenderGraphImpl &renderGraph) {
 
     for(auto [_, res] : renderGraph.resources) {
         auto oldUsage = res.usage.used;
-        std::sort(res.usage.used.begin(), res.usage.used.end(), [&](auto const &lhs, auto const &rhs){return renderGraph.passes.at(lhs.name).index < renderGraph.passes.at(rhs.name).index; });
+        std::sort(res.usage.used.begin(), res.usage.used.end(), [&](auto const &lhs, auto const &rhs) {
+            return renderGraph.passes.at(lhs.name).index < renderGraph.passes.at(rhs.name).index;
+        });
         for(uint32_t i = 0; i < res.usage.read.size(); ++i) {
             auto &index = res.usage.read[i].index;
             auto const &oldName = oldUsage[index].name;
-            index = std::distance(std::find_if(res.usage.used.begin(), res.usage.used.end(), [&](auto const &e){
-                return e.name == oldName;
-            }), res.usage.used.begin());
+            index = std::distance(std::find_if(res.usage.used.begin(), res.usage.used.end(), [&](auto const &e) { return e.name == oldName; }),
+                res.usage.used.begin());
         }
         auto const &oldName = oldUsage[res.usage.written.index].name;
-        res.usage.written.index = std::distance(std::find_if(res.usage.used.begin(), res.usage.used.end(), [&](auto const &e){
-            return e.name == oldName;
-        }), res.usage.used.begin());
+        res.usage.written.index = std::distance(std::find_if(res.usage.used.begin(),
+                                                    res.usage.used.end(),
+                                                    [&](auto const &e) { return e.name == oldName; }),
+            res.usage.used.begin());
     }
 }
 static void allocateResources(_impl::RenderGraphImpl &renderGraph) {
@@ -928,8 +935,8 @@ static void allocateResources(_impl::RenderGraphImpl &renderGraph) {
 
             if(allocInfo.ci.image.resizeToTarget) {
                 e.emplace<ResizeToTarget>(allocInfo.ci.image.resizeRatio);
-                e.emplace<vk::ImageCreateInfo>(imageCreateInfo); // Deffer the image creation.
-            } else { 
+                e.emplace<vk::ImageCreateInfo>(imageCreateInfo); // Defer the image creation.
+            } else {
                 e.emplace<vk::Image>(vk::makeImage(imageCreateInfo));
                 assert(e.get<vk::Image>().image);
                 assert(e.get<vk::Image>().view);
@@ -954,7 +961,8 @@ static void allocateResources(_impl::RenderGraphImpl &renderGraph) {
     }
 }
 static bool isReadOnly(VkAccessFlags2 flags) {
-    static constexpr VkAccessFlags2 ALL_READ_FLAGS =
+    // clang-format off
+    static constexpr VkAccessFlags2 ALL_READ_FLAGS = 
         VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
         VK_ACCESS_2_INDEX_READ_BIT |
         VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT |
@@ -973,11 +981,27 @@ static bool isReadOnly(VkAccessFlags2 flags) {
         VK_ACCESS_2_RESOURCE_HEAP_READ_BIT_EXT |
         VK_ACCESS_2_VIDEO_ENCODE_READ_BIT_KHR |
         VK_ACCESS_2_SHADER_TILE_ATTACHMENT_READ_BIT_QCOM |
+        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT_KHR |
+        VK_ACCESS_2_INDEX_READ_BIT_KHR |
+        VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT_KHR |
+        VK_ACCESS_2_UNIFORM_READ_BIT_KHR |
+        VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT_KHR |
+        VK_ACCESS_2_SHADER_READ_BIT_KHR |
+        VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT_KHR |
+        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT_KHR |
+        VK_ACCESS_2_TRANSFER_READ_BIT_KHR |
+        VK_ACCESS_2_HOST_READ_BIT_KHR |
+        VK_ACCESS_2_MEMORY_READ_BIT_KHR |
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT_KHR |
+        VK_ACCESS_2_SHADER_STORAGE_READ_BIT_KHR |
         VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT |
         VK_ACCESS_2_CONDITIONAL_RENDERING_READ_BIT_EXT |
         VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_NV |
+        VK_ACCESS_2_COMMAND_PREPROCESS_READ_BIT_EXT |
         VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR |
+        VK_ACCESS_2_SHADING_RATE_IMAGE_READ_BIT_NV |
         VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+        VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_NV |
         VK_ACCESS_2_FRAGMENT_DENSITY_MAP_READ_BIT_EXT |
         VK_ACCESS_2_COLOR_ATTACHMENT_READ_NONCOHERENT_BIT_EXT |
         VK_ACCESS_2_DESCRIPTOR_BUFFER_READ_BIT_EXT |
@@ -987,11 +1011,12 @@ static bool isReadOnly(VkAccessFlags2 flags) {
         VK_ACCESS_2_OPTICAL_FLOW_READ_BIT_NV |
         VK_ACCESS_2_DATA_GRAPH_READ_BIT_ARM |
         VK_ACCESS_2_MEMORY_DECOMPRESSION_READ_BIT_EXT;
+    // clang-format on
 
     return (flags & ALL_READ_FLAGS) == flags;
 }
-// Splits overlapping resource subranges 
-// A complex solution to a hypothetical problem
+// Splits overlapping resource subranges.
+// A totally overcomplicated solution to an impractical problem.
 struct ResourceState {
     Barrier::Subrange subrange;
     Barrier::Scope scope;
@@ -1006,25 +1031,27 @@ struct TransitionResult {
     std::vector<ResourceState> changedStates; // Src scopes for affected ranges (for barrier placement).
 };
 
-static TransitionResult transition(std::vector<ResourceState> const &old, VkDeviceSize newRangeBegin, VkDeviceSize newRangeEnd, Barrier::Scope const &newScope) {
+static TransitionResult
+transition(std::vector<ResourceState> const &old, VkDeviceSize newRangeBegin, VkDeviceSize newRangeEnd, Barrier::Scope const &newScope) {
     TransitionResult result;
     result.newStates.reserve(old.size() * 2);
     for(auto const &state : old) {
         auto begin = state.subrange.bufferOffset;
         auto end = (state.subrange.bufferSize == VK_WHOLE_SIZE) ? UINT64_MAX : (begin + state.subrange.bufferSize);
 
-        // Not touched
-        if(end <= newRangeBegin || newRangeEnd <= begin) {
+        // Cull duplicate RaR barriers
+        if(state.scope == newScope && isReadOnly(newScope.access) && isReadOnly(state.scope.access)) {
             result.newStates.emplace_back(state);
             continue;
         }
 
-        // Cull duplicate RaR barriers
-        if(state.scope == newScope && isReadOnly(newScope.access) && isReadOnly(state.scope.access)) {
+        // Not touched
+        if(end < newRangeBegin || newRangeEnd < begin) {
+            result.newStates.emplace_back(state);
             continue;
         }
 
-        // Split untouched left 
+        // Split untouched left
         if(begin < newRangeBegin) {
             result.newStates.emplace_back(
                 Barrier::Subrange{
@@ -1035,7 +1062,7 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkDevi
             );
         }
         // Split untouched right
-        if(begin > newRangeBegin) {
+        if(newRangeEnd < end) {
             result.newStates.emplace_back(
                 Barrier::Subrange{
                     .bufferOffset = newRangeEnd,
@@ -1044,7 +1071,6 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkDevi
                 state.scope
             );
         }
-
 
         auto &change = result.changedStates.emplace_back(ResourceState{
             .subrange = {
@@ -1059,6 +1085,7 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkDevi
             change.scope.access = VK_ACCESS_2_NONE;
         }
     }
+
     result.newStates.emplace_back(
         Barrier::Subrange{
             .bufferOffset = newRangeBegin,
@@ -1092,10 +1119,8 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkImag
         auto y12 = state.subrange.imageSubresourceRange.baseArrayLayer;
         auto y22 = state.subrange.imageSubresourceRange.baseArrayLayer + state.subrange.imageSubresourceRange.layerCount;
 
-        // FIXME: newStates are not added when old resource states don't completely overlap
-
         // Not touched
-        if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 || y12 <= x11 || y11 <= x12 || y22 <= x21 || y21 <= x22) {
+        if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 || y12 < x11 || y11 < x12 || y22 < x21 || y21 < x22) {
             result.newStates.emplace_back(state);
             continue;
         }
@@ -1169,29 +1194,32 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkImag
         // Split center aspect mask
         // Flip bits that are on for both masks
         if(state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) {
-            auto &aspectMask = result.newStates.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope).subrange.imageSubresourceRange.aspectMask;
+            auto &aspectMask = result.newStates.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope)
+                                   .subrange.imageSubresourceRange.aspectMask;
             aspectMask = state.subrange.imageSubresourceRange.aspectMask ^ (state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask);
         }
 
         auto &change = result.changedStates.emplace_back(ResourceState{
-            .subrange = {
-                .imageSubresourceRange {
-                    .aspectMask = newRange.aspectMask & state.subrange.imageSubresourceRange.aspectMask,
-                    .baseMipLevel = glm::max(x11, x12),
-                    .levelCount = glm::min(x21, x22) - glm::max(x11, x12),
-                    .baseArrayLayer = glm::max(y11, y12),
-                    .layerCount = glm::min(y21, y22) - glm::max(y11, y12),
-                }
-            },
-            .scope = state.scope
-        });
+            .subrange = { .imageSubresourceRange{
+                .aspectMask = newRange.aspectMask & state.subrange.imageSubresourceRange.aspectMask,
+                .baseMipLevel = glm::max(x11, x12),
+                .levelCount = glm::min(x21, x22) - glm::max(x11, x12),
+                .baseArrayLayer = glm::max(y11, y12),
+                .layerCount = glm::min(y21, y22) - glm::max(y11, y12),
+            } },
+            .scope = state.scope });
 
         // Dont flush after read
         if(isReadOnly(state.scope.access)) {
             change.scope.access = VK_ACCESS_2_NONE;
         }
     }
-    result.newStates.emplace_back(Barrier::Subrange{ .imageSubresourceRange = newRange }, newScope);
+    result.newStates.emplace_back(
+        Barrier::Subrange{
+            .imageSubresourceRange = newRange,
+        },
+        newScope
+    );
 
     return result;
 }
@@ -1203,13 +1231,69 @@ static TransitionResult transition(std::vector<ResourceState> const &src, Resour
         return transition(src, dst.subrange.bufferOffset, dst.subrange.bufferOffset + dst.subrange.bufferSize, dst.scope);
     } else {
         assert(false);
-        return {};
+        return { };
     }
 }
 
+Barrier::Subrange getFullRange(PhysicalResourceInfo const &resource, _impl::RenderGraphImpl const &renderGraph) {
+    if(resource.resource.valid()) {
+        if(resource.resource.contains<vk::Image>()) {
+            auto const &image = resource.resource.get<vk::Image>().createInfo.image;
+            return {
+                .imageSubresourceRange = {
+                    .aspectMask = image.view.aspectMask,
+                    .baseMipLevel = 0,
+                    .levelCount = image.dimensions.mipLevels,
+                    .baseArrayLayer = 0,
+                    .layerCount = image.dimensions.arrayLayers,
+                },
+            };
+        }
+        if(resource.resource.contains<vk::ImageCreateInfo>()) {
+            auto const &image = resource.resource.get<vk::ImageCreateInfo>().image;
+            return {
+                .imageSubresourceRange = {
+                    .aspectMask = image.view.aspectMask,
+                    .baseMipLevel = 0,
+                    .levelCount = image.dimensions.mipLevels,
+                    .baseArrayLayer = 0,
+                    .layerCount = image.dimensions.arrayLayers,
+                },
+            };
+        }
+        if(resource.resource.contains<vk::Buffer>()) {
+            auto const &buff = resource.resource.get<vk::Buffer>();
+            return { .bufferOffset = 0, .bufferSize = buff.createInfo.size };
+        }
+    }
+
+    // Dummy resource (hes dumb)
+
+    Barrier::Subrange range;
+    range.bufferOffset = 0;
+    range.imageSubresourceRange.baseMipLevel = 0;
+    range.imageSubresourceRange.baseArrayLayer = 0;
+    for(auto const &resName : resource.used) {
+        auto const &res = renderGraph.resources.at(resName);
+        for(auto const &info : res.usage.used) {
+            range.imageSubresourceRange.aspectMask |= info.traits.imageTraits.subresourceRange.aspectMask;
+            range.imageSubresourceRange.levelCount = std::max(range.imageSubresourceRange.levelCount,
+                info.traits.imageTraits.subresourceRange.baseMipLevel + info.traits.imageTraits.subresourceRange.levelCount);
+            range.imageSubresourceRange.layerCount = std::max(range.imageSubresourceRange.layerCount,
+                info.traits.imageTraits.subresourceRange.baseArrayLayer + info.traits.imageTraits.subresourceRange.layerCount);
+            range.bufferSize = std::max(range.bufferSize, info.traits.bufferTraits.offset + info.traits.bufferTraits.offset);
+        }
+    }
+
+    return range;
+}
 static std::vector<ResourceState> processHistoryResource(PhysicalResourceInfo const &resource, _impl::RenderGraphImpl const &renderGraph) {
     TransitionResult result;
-    // The usages are sorted 
+    result.newStates.emplace_back(ResourceState{
+        .subrange = getFullRange(resource, renderGraph),
+        .scope = { },
+    });
+    // The usages are sorted
     // It's like christmas came early!
     // Oh, never mind...
     for(auto const &resName : resource.used) {
@@ -1238,106 +1322,98 @@ static std::vector<ResourceState> processHistoryResource(PhysicalResourceInfo co
     return result.newStates;
 }
 using ResourceStates = std::map<uint32_t, std::vector<ResourceState>>;
-static ResourceStates findHistoryResources(_impl::RenderGraphImpl const &renderGraph) {
+static ResourceStates findInitialResourceState(_impl::RenderGraphImpl const &renderGraph) {
     ResourceStates result;
+
     for(auto const &passName : renderGraph.passStack) {
         auto &pass = renderGraph.passes.at(passName);
 
         for(auto const &info : pass.reads) {
             auto const &resource = renderGraph.getRes(info.name);
-            if(!info.history || result.contains(resource.physicalResourceId)) {
+            if(result.contains(resource.physicalResourceId)) {
                 continue;
             }
-
-            result[resource.physicalResourceId] = processHistoryResource(renderGraph.physicalResources.at(resource.physicalResourceId), renderGraph);
+            auto const &physical = renderGraph.physicalResources.at(resource.physicalResourceId);
+            if(info.history) {
+                result[resource.physicalResourceId] = processHistoryResource(physical, renderGraph);
+            } else {
+                result[resource.physicalResourceId].emplace_back(ResourceState{
+                    .subrange = getFullRange(physical, renderGraph),
+                    .scope = { },
+                });
+            }
+        }
+        for(auto const &info : pass.writes) {
+            auto const &resource = renderGraph.getRes(info.name);
+            if(result.contains(resource.physicalResourceId)) {
+                continue;
+            }
+            auto const &physical = renderGraph.physicalResources.at(resource.physicalResourceId);
+            result[resource.physicalResourceId].emplace_back(ResourceState{
+                .subrange = getFullRange(physical, renderGraph),
+                .scope = { },
+            });
         }
     }
 
     return result;
+}
+
+static void
+processBarrier(ResourceUsage const &info, uint32_t queue, RenderPass &pass, ResourceStates &resourceState, _impl::RenderGraphImpl &renderGraph) {
+    if(!info.traits.valid()) {
+        RG_LOG_TRACE("  Ignoring \"{}\" barrier -> {}.", info.name, string_VkAccessFlags2(info.traits.access));
+        return;
+    }
+    auto const &resource = renderGraph.getRes(info.name);
+
+    ResourceState newState = {
+        .subrange = {
+            .imageSubresourceRange = info.traits.imageTraits.subresourceRange,
+            .bufferOffset = info.traits.bufferTraits.offset,
+            .bufferSize = info.traits.bufferTraits.size,
+        },
+        .scope = {
+            .layout = info.traits.imageTraits.layout,
+            .imageUsage = info.traits.imageTraits.usage,
+            .bufferUsage = info.traits.bufferTraits.usage,
+            .queueIndex = queue,
+            .access = info.traits.access,
+            .stages = info.traits.stages,
+        },
+    };
+    auto &prevState = resourceState[resource.physicalResourceId];
+    assert(!prevState.empty());
+
+    auto t = transition(prevState, newState);
+    prevState = t.newStates;
+
+    for(auto const &diff : t.changedStates) {
+        pass.barriers.emplace_back(Barrier{
+            .resource = resource.name,
+            .src = diff.scope,
+            .dst = newState.scope,
+            .subrange = diff.subrange,
+        });
+    }
 }
 static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
     ZoneScoped;
 
     RG_LOG_TRACE("Placing barriers");
 
-    ResourceStates historyState = findHistoryResources(renderGraph);
+    ResourceStates resourceState = findInitialResourceState(renderGraph);
 
-    ResourceStates resourceState;
     for(auto const &passName : renderGraph.passStack) {
         auto &pass = renderGraph.passes.at(passName);
         pass.barriers.reserve(pass.reads.size() + pass.writes.size());
         uint32_t queue = renderGraph.queueFamilies.indices.at(pass.queue);
 
         for(auto const &info : pass.reads) {
-            if(!info.traits.valid()) {
-                RG_LOG_TRACE("  Ignoring \"{}\" barrier -> {}.", info.name, string_VkAccessFlags2(info.traits.access));
-                continue;
-            }
-            auto const &resource = renderGraph.getRes(info.name);
-
-            ResourceState newState = {
-                .subrange = {
-                    .imageSubresourceRange = info.traits.imageTraits.subresourceRange,
-                    .bufferOffset = info.traits.bufferTraits.offset,
-                    .bufferSize = info.traits.bufferTraits.size,
-                },
-                .scope = {
-                    .layout = info.traits.imageTraits.layout,
-                    .imageUsage = info.traits.imageTraits.usage,
-                    .bufferUsage = info.traits.bufferTraits.usage,
-                    .queueIndex = queue,
-                    .access = info.traits.access,
-                    .stages = info.traits.stages,
-                },
-            };
-            auto prevState = info.history ? historyState.at(resource.physicalResourceId) : resourceState[resource.physicalResourceId];
-
-            auto t = transition(prevState, newState);
-            resourceState[resource.physicalResourceId] = t.newStates;
-
-            for(auto const &diff : t.changedStates) {
-                pass.barriers.emplace_back(Barrier{
-                    .resource = resource.name,
-                    .src = diff.scope,
-                    .dst = newState.scope,
-                    .subrange = diff.subrange,
-                });
-            }
+            processBarrier(info, queue, pass, resourceState, renderGraph);
         }
         for(auto const &info : pass.writes) {
-            if(!info.traits.valid()) {
-                RG_LOG_TRACE("  Ignoring \"{}\" barrier -> {}.", info.name, string_VkAccessFlags2(info.traits.access));
-                continue;
-            }
-            auto const &resource = renderGraph.getRes(info.name);
-            ResourceState newState = {
-                .subrange = {
-                    .imageSubresourceRange = info.traits.imageTraits.subresourceRange,
-                    .bufferOffset = info.traits.bufferTraits.offset,
-                    .bufferSize = info.traits.bufferTraits.size,
-                },
-                .scope = {
-                    .layout = info.traits.imageTraits.layout,
-                    .imageUsage = info.traits.imageTraits.usage,
-                    .bufferUsage = info.traits.bufferTraits.usage,
-                    .queueIndex = queue,
-                    .access = info.traits.access,
-                    .stages = info.traits.stages,
-                },
-            };
-            auto &prevState = resourceState[resource.physicalResourceId];
-
-            auto t = transition(prevState, newState);
-            prevState = t.newStates;
-
-            for(auto const &diff : t.changedStates) {
-                pass.barriers.emplace_back(Barrier{
-                    .resource = resource.name,
-                    .src = diff.scope,
-                    .dst = newState.scope,
-                    .subrange = diff.subrange,
-                });
-            }
+            processBarrier(info, queue, pass, resourceState, renderGraph);
         }
     }
 

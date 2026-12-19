@@ -239,9 +239,9 @@ struct Barrier {
         auto operator<=>(Scope const &) const = default;
     };
     struct Subrange {
-        VkImageSubresourceRange imageSubresourceRange;
-        VkDeviceSize bufferOffset;
-        VkDeviceSize bufferSize;
+        VkImageSubresourceRange imageSubresourceRange = {};
+        VkDeviceSize bufferOffset = 0;
+        VkDeviceSize bufferSize = 0;
     };
 
     std::string resource;

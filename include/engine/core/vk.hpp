@@ -22,50 +22,51 @@ extern std::string _sChkLastFileLine;
 #include "spirv_reflect.h"
 
 #include "engine/core/ECS.hpp"
-#include "engine/io/Filesystem.hpp" 
+#include "engine/io/Filesystem.hpp"
 
 namespace egn::vk {
 
 /// @brief Creates The instance, device, allocator.
 struct InstanceCreateInfo {
     /// The name of the application.
-    std::string appName; 
+    std::string appName;
 
     /// Vulkan api version,
-    uint32_t version = VK_API_VERSION_1_3; 
-    
+    uint32_t version = VK_API_VERSION_1_3;
+
     /// A list of required layers.
-    std::vector<char const *> layers; 
+    std::vector<char const *> layers;
 
     /// A list of required instance extensions.
-    std::vector<char const *> instanceExtensions; 
+    std::vector<char const *> instanceExtensions;
 
-    VkDebugUtilsMessageSeverityFlagsEXT messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    VkDebugUtilsMessageSeverityFlagsEXT messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
+                                                          VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
 
     /// Leave VK_NULL_HANDLE for default callback.
-    PFN_vkDebugUtilsMessengerCallbackEXT debugCallbackOverride = VK_NULL_HANDLE; 
+    PFN_vkDebugUtilsMessengerCallbackEXT debugCallbackOverride = VK_NULL_HANDLE;
 };
 struct DeviceCreateInfo {
     /// The surface handle. Leave null for offscreen rendering.
-    VkSurfaceKHR surface = VK_NULL_HANDLE; 
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
 
     /// A list of required device extensions. VK_KHR_SWAPCHAIN_EXTENSION_NAME is implicitly included if offscreen is not true.
     std::vector<char const *> deviceExtensions;
 
     /// A list of required queues. Present queue is searched for implicitly.
-    std::vector<VkQueueFlagBits> queues = { VK_QUEUE_GRAPHICS_BIT, VK_QUEUE_COMPUTE_BIT }; 
+    std::vector<VkQueueFlagBits> queues = { VK_QUEUE_GRAPHICS_BIT, VK_QUEUE_COMPUTE_BIT };
 
     /// Required device features. No need to set sType of pNext
     struct DeviceFeatures {
-        VkPhysicalDeviceFeatures         features;
+        VkPhysicalDeviceFeatures features;
         VkPhysicalDeviceVulkan11Features vulkan11;
         VkPhysicalDeviceVulkan12Features vulkan12;
         VkPhysicalDeviceVulkan13Features vulkan13;
         VkPhysicalDeviceVulkan14Features vulkan14;
-    } deviceFeatures; 
+    } deviceFeatures;
 
     /// The allocator create flags.
-    VmaAllocatorCreateFlags allocatorFlags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT; 
+    VmaAllocatorCreateFlags allocatorFlags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 };
 
 /// @brief Add necessary extensions and layers to enable validation layers.
@@ -88,7 +89,7 @@ struct QueueFamilies {
     VkQueue getQueue(VkQueueFlagBits type, uint32_t queueIndex = 0) const;
 };
 struct Instance {
-    uint32_t version = VK_API_VERSION_1_3; 
+    uint32_t version = VK_API_VERSION_1_3;
     bool valid = false;
 
     VkInstance instance = VK_NULL_HANDLE;
@@ -112,14 +113,13 @@ Instance createInstance(InstanceCreateInfo info);
 Device createDevice(Instance const &instance, DeviceCreateInfo info);
 
 struct SwapchainCreateInfo {
-    struct AllocateInfo
-    {
+    struct AllocateInfo {
         VkDevice device = VK_NULL_HANDLE;
         VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
         VkSurfaceKHR surface = VK_NULL_HANDLE;
     } alloc;
     VkSharingMode sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VkExtent2D size = {0, 0};
+    VkExtent2D size = { 0, 0 };
     VkImageUsageFlags imageUsage = 0;
     Registry *registry = nullptr;
 };
@@ -137,7 +137,6 @@ struct Swapchain {
 Swapchain makeSwapchain(SwapchainCreateInfo const &ci);
 void resizeSwapchain(Swapchain &swapchain, VkExtent2D size);
 void destroy(Swapchain &pipeline);
-
 
 struct AllocationCreateInfo {
     VkDevice device = VK_NULL_HANDLE;
@@ -344,33 +343,31 @@ inline void insertImageMemoryBarrier(VkCommandBuffer commandBuffer,
     vkCmdPipelineBarrier2(commandBuffer, &dependency);
 }
 
-
-enum class ShaderBackend {
-    NONE = 0, GLSL, SLANG
-};
+enum class ShaderBackend { NONE = 0, GLSL, SLANG };
 enum class SpirvVersion {
-    SpirvVersion_1_0 = (1 << 16),            
-    SpirvVersion_1_1 = (1 << 16) | (1 << 8), 
-    SpirvVersion_1_2 = (1 << 16) | (2 << 8), 
-    SpirvVersion_1_3 = (1 << 16) | (3 << 8), 
-    SpirvVersion_1_4 = (1 << 16) | (4 << 8), 
-    SpirvVersion_1_5 = (1 << 16) | (5 << 8), 
-    SpirvVersion_1_6 = (1 << 16) | (6 << 8), 
+    SpirvVersion_1_0 = (1 << 16),
+    SpirvVersion_1_1 = (1 << 16) | (1 << 8),
+    SpirvVersion_1_2 = (1 << 16) | (2 << 8),
+    SpirvVersion_1_3 = (1 << 16) | (3 << 8),
+    SpirvVersion_1_4 = (1 << 16) | (4 << 8),
+    SpirvVersion_1_5 = (1 << 16) | (5 << 8),
+    SpirvVersion_1_6 = (1 << 16) | (6 << 8),
 };
 struct ShaderCreateInfo {
     ShaderBackend backend = ShaderBackend::NONE; ///< The source language.
     fs::IFilesystem *filesystem = nullptr; ///< Optional pointer to the filesystem containing #src and / or #bin.
-    std::string src; ///< The path to the source. Can be empty to disable shader compilation. If src is a directory, the files inside the directory are collected as stages. The source can be split using #stage directives otherwise.
+    std::string
+        src; ///< The path to the source. Can be empty to disable shader compilation. If src is a directory, the files inside the directory are collected as stages. The source can be split using #stage directives otherwise.
     std::string bin; ///< The path to the binary root directory. Can be empty to disable writing and collecting shader binaries.
     VkDevice device = VK_NULL_HANDLE; ///< The logical device. Leave null to not create shader modules.
     bool force = false; ///< Forcefully outdate the cached shader binaries and try to recompile.
-    
+
     uint32_t targetVersion = VK_API_VERSION_1_3;
     SpirvVersion spirvVersion = SpirvVersion::SpirvVersion_1_6;
     std::vector<std::string> includeDirs; ///< Local ("") include directories. First most relevant. Source directory added implicitly.
     std::vector<std::string> systemIncludeDirs; ///< System (<>) include directories. First most relevant.
     std::vector<std::pair<std::string, std::string>> definitions; ///< Preprocessor definitions.
-    bool validate = false;  ///< Validate the spirv output.
+    bool validate = false; ///< Validate the spirv output.
     bool debugInfo = true; ///< Compile with debug info.
     bool optimize = true; ///< Optimize source as well as spirv.
     bool reflect = true; ///< Generate spirv reflection.
@@ -379,15 +376,13 @@ struct ShaderCreateInfo {
 
 /// @brief The compiled spirv program.
 struct Shader {
-    struct BinDescriptor
-    {
+    struct BinDescriptor {
         VkShaderStageFlagBits stage;
         std::string name = ""; ///< The name of the stage.
         std::string entry = "main";
         uint32_t binary = 0;
     };
-    struct Binary
-    {
+    struct Binary {
         std::string path = "";
         std::vector<uint32_t> spirv;
         VkShaderModule module = VK_NULL_HANDLE;
@@ -409,7 +404,6 @@ struct Shader {
 Shader makeShader(ShaderCreateInfo const &ci);
 void destroy(Shader &shader);
 
-
 struct DescriptorBinding {
     uint32_t set = 0;
     uint32_t binding = 0;
@@ -419,7 +413,8 @@ struct DescriptorBinding {
 struct PipelineLayoutCreateInfo {
     std::set<DescriptorBinding> dynamicDescriptors;
     std::set<DescriptorBinding> unsizedDescriptors;
-    std::map<DescriptorBinding, VkDescriptorBindingFlags> descriptorBindingFlags; ///< Optional additional flags for descriptor bindings. VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT is set automatically.
+    std::map<DescriptorBinding, VkDescriptorBindingFlags>
+        descriptorBindingFlags; ///< Optional additional flags for descriptor bindings. VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT is set automatically.
     std::map<uint32_t, VkDescriptorSetLayoutCreateFlags> descriptorSetFlags; ///< Optional flags for descriptor sets.
     uint maxUnsizedDescriptorSize = 1024;
 };
@@ -445,13 +440,13 @@ struct GraphicsPipelineCreateInfo {
         VkCompareOp depthCompareOp = VK_COMPARE_OP_LESS;
         bool depthBoundsTestEnable = false;
         bool stencilTestEnable = false;
-        VkStencilOpState front = {};
-        VkStencilOpState back = {};
+        VkStencilOpState front = { };
+        VkStencilOpState back = { };
         float minDepthBounds = 0;
         float maxDepthBounds = 0;
     } depthStencil;
     struct Rasterization {
-        VkPipelineRasterizationStateCreateFlags flags = 0; 
+        VkPipelineRasterizationStateCreateFlags flags = 0;
         bool depthClampEnable = false;
         bool rasterizerDiscardEnable = false;
         VkPolygonMode polygonMode = VK_POLYGON_MODE_FILL;
@@ -472,7 +467,7 @@ struct GraphicsPipelineCreateInfo {
         bool alphaToCoverageEnable = false;
         bool alphaToOneEnable = false;
     } multisample;
-    struct Viewport { 
+    struct Viewport {
         uint32_t viewportCount = 1;
         uint32_t scissorCount = 1;
         std::vector<VkViewport> viewports;
@@ -502,7 +497,7 @@ struct Pipeline {
         VkPipelineLayout layout;
         SparseSet<VkDescriptorSetLayout> descLayouts;
     };
-    
+
     struct DescriptorSet {
         VkDescriptorSet set;
     };
@@ -510,17 +505,17 @@ struct Pipeline {
         std::vector<SparseSet<DescriptorSet>> sets;
         VkDescriptorPool pool;
     };
-    
+
     Type type = Type::Invalid;
     bool valid = false;
-    
+
     struct {
         PipelineLayoutCreateInfo layout;
         GraphicsPipelineCreateInfo graphics;
         ComputePipelineCreateInfo compute;
         RaytracingPipelineCreateInfo raytracing;
     } createInfo;
-    
+
     VkPipeline pipeline;
     Layout layout;
     DescriptorSets descriptorSets;
@@ -529,7 +524,7 @@ struct Pipeline {
     VkDevice device;
 };
 struct DescriptorAllocationInfo {
-    uint numFrames = 1; 
+    uint numFrames = 1;
     uint unsizedDescSize = 512;
 };
 struct DescriptorWrite {
@@ -542,7 +537,9 @@ struct DescriptorWrite {
     std::vector<VkDescriptorBufferInfo> bufferInfo;
     std::vector<VkBufferView> texelBufferView;
 
-    inline uint32_t size() const { return std::max(imageInfo.size(), std::max(bufferInfo.size(), texelBufferView.size())); }
+    inline uint32_t size() const {
+        return std::max(imageInfo.size(), std::max(bufferInfo.size(), texelBufferView.size()));
+    }
 };
 
 /// @brief Make a pipeline based on the shader reflection and other stuff.
@@ -552,18 +549,16 @@ Pipeline makePipeline(Shader const &shader, PipelineLayoutCreateInfo layout, Com
 /// @copydoc makePipeline
 Pipeline makePipeline(Shader const &shader, PipelineLayoutCreateInfo layout, RaytracingPipelineCreateInfo const &ci);
 
-void allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationInfo ci = {});
+void allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationInfo ci = { });
 bool writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorWrite> const &writes, uint frame = 0);
-bool bindDescriptorSet(VkCommandBuffer cb, Pipeline const &pipeline, uint32_t set, uint32_t frame = 0, std::vector<uint32_t> offsets = {});
+bool bindDescriptorSet(VkCommandBuffer cb, Pipeline const &pipeline, uint32_t set, uint32_t frame = 0, std::vector<uint32_t> offsets = { });
 
 void destroy(Pipeline &pipeline);
-
 
 /// @brief Vulkan ring buffer
 class RingBuffer {
 private:
-    struct Allocation
-    {
+    struct Allocation {
         uint32_t head = 0;
         uint32_t size = 0;
     };
@@ -583,11 +578,21 @@ public:
     RingBuffer(RingBuffer const &) = delete;
     RingBuffer &operator=(RingBuffer const &) = delete;
 
-    inline bool valid() const { return mBuffer.valid(); }
-    inline RestrictedEntity<vk::Buffer> getBuffer() { return mBuffer; }
-    inline RestrictedEntity<vk::Buffer> const getBuffer() const { return mBuffer; }
-    inline uint32_t getHead() const { return mHead; }
-    inline uint32_t getTail() const { return mTail; }
+    inline bool valid() const {
+        return mBuffer.valid();
+    }
+    inline RestrictedEntity<vk::Buffer> getBuffer() {
+        return mBuffer;
+    }
+    inline RestrictedEntity<vk::Buffer> const getBuffer() const {
+        return mBuffer;
+    }
+    inline uint32_t getHead() const {
+        return mHead;
+    }
+    inline uint32_t getTail() const {
+        return mTail;
+    }
 
     /// @brief Acquire a chunk of a ring buffer.
     /// @param size The size of a chunk in bytes.
@@ -607,4 +612,5 @@ public:
     bool realloc();
 };
 
-};;
+};
+;
