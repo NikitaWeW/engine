@@ -167,7 +167,7 @@ bool RenderGraphBuilder::addPass(Pass &&pass) {
 }
 bool RenderGraphBuilder::removePass(std::string const &name) {
     if(!passes.contains(std::string(name))) {
-        LOG_ERROR("Cannot remove pass \"{}\": does not exist!");
+        LOG_ERROR("Cannot remove pass \"{}\": does not exist!", name);
         return false;
     }
 
@@ -216,7 +216,8 @@ bool RenderGraph::setResource(std::string const &name, Entity eResource) {
         auto &newPhysical = mImpl->physicalResources[id];
         newPhysical.index = id;
         newPhysical.resource = eResource;
-        newPhysical.used.emplace_back(name);
+        newPhysical.used.emplace_back(res.name);
+        res.physicalResourceId = newPhysical.index;
     }
 
     return true;
@@ -496,8 +497,9 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
     }
 
     auto &nodeState = renderGraph.nodeState[passName];
-    if(nodeState != NodeState::None)
+    if(nodeState == NodeState::Added) {
         return true;
+    }
 
     auto &pass = renderGraph.passes.at(passName);
 
@@ -536,6 +538,11 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
     }
 
     RG_LOG_TRACE("Processing pass \"{}\"", pass.name);
+    
+    // Already checked the dependencies
+    if(nodeState == NodeState::Visited) {
+        goto check_children;
+    }
 
     // Process passes that read from history resources
     for(auto const &write : pass.writes) {
@@ -591,6 +598,7 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
             }
         } else {
             auto const &info = renderGraph.getRes(resource.name);
+            assert(info.usage.written.index != -1);
             if(!processPass(info.usage.used.at(info.usage.written.index).name, renderGraph, depth - 1, true)) {
                 return false;
             }
@@ -603,16 +611,20 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
         }
     }
 
-    if(nodeState != NodeState::Added) {
-        nodeState = NodeState::Added;
+    if(nodeState == NodeState::None) {
+        RG_LOG_TRACE("  Adding pass \"{}\"", passName);
         pass.index = renderGraph.passStack.size();
         renderGraph.passStack.emplace_back(pass.name);
-        RG_LOG_TRACE("  Adding pass \"{}\"", passName);
         if(backtrack) {
             RG_LOG_TRACE("  Backtracking.");
+            nodeState = NodeState::Visited;
             return true;
+        } else {
+            nodeState = NodeState::Added;
         }
     }
+
+    check_children:
 
     // Process dependents
     for(auto const &resource : pass.writes) {
@@ -677,7 +689,7 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
             auto const &pass = renderGraph.passes.at(resource.usage.used.at(dependency.index).name);
             resource.usage.lifetimeEnd = std::max(resource.usage.lifetimeEnd, pass.index);
         }
-        if(resource.usage.written.index == -1) {
+        if(resource.usage.written.index != -1) {
             auto const &pass = renderGraph.passes.at(resource.usage.used.at(resource.usage.written.index).name);
             resource.usage.lifetimeBegin = std::min(resource.usage.lifetimeBegin, pass.index);
         }
@@ -687,7 +699,7 @@ static void calculateLifetimes(_impl::RenderGraphImpl &renderGraph) {
                 auto const &pass = renderGraph.passes.at(info.usage.used.at(dependency.index).name);
                 resource.usage.lifetimeEnd = std::max(resource.usage.lifetimeEnd, pass.index);
             }
-            if(info.usage.written.index == -1) {
+            if(info.usage.written.index != -1) {
                 auto const &pass = renderGraph.passes.at(resource.usage.used.at(resource.usage.written.index).name);
                 resource.usage.lifetimeBegin = std::min(resource.usage.lifetimeBegin, pass.index);
             }
@@ -881,7 +893,7 @@ static void sortResourceUsage(_impl::RenderGraphImpl &renderGraph) {
             assert(it != physical.used.end());
             auto &used = resourceUsage[physical.index];
             // Check against sorting the same resource but aliased more than once.
-            if(std::distance(physical.used.begin(), it) > used) {
+            if(std::distance(physical.used.begin(), it) >= used) {
                 std::swap(physical.used[used], *it);
                 ++used;
             }
@@ -1043,7 +1055,7 @@ transition(std::vector<ResourceState> const &old, VkDeviceSize newRangeBegin, Vk
         }
 
         // Not touched
-        if(end < newRangeBegin || newRangeEnd < begin) {
+        if(end <= newRangeBegin || newRangeEnd <= begin) {
             result.newStates.emplace_back(state);
             continue;
         }
@@ -1116,14 +1128,15 @@ static TransitionResult transition(std::vector<ResourceState> const &old, VkImag
         auto y12 = state.subrange.imageSubresourceRange.baseArrayLayer;
         auto y22 = state.subrange.imageSubresourceRange.baseArrayLayer + state.subrange.imageSubresourceRange.layerCount;
 
-        // Not touched
-        if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 || y12 < x11 || y11 < x12 || y22 < x21 || y21 < x22) {
+        // Cull duplicate RaR barriers
+        if(state.scope == newScope && isReadOnly(newScope.access) && isReadOnly(state.scope.access)) {
             result.newStates.emplace_back(state);
             continue;
         }
 
-        // Cull duplicate RaR barriers
-        if(state.scope == newScope && isReadOnly(newScope.access) && isReadOnly(state.scope.access)) {
+        // Not touched
+        if((state.subrange.imageSubresourceRange.aspectMask & newRange.aspectMask) == 0 || x22 <= x11 || y21 <= y12 || x21 <= x12 || y22 <= y11) {
+            result.newStates.emplace_back(state);
             continue;
         }
 
@@ -1278,7 +1291,7 @@ Barrier::Subrange getFullRange(PhysicalResourceInfo const &resource, _impl::Rend
                 info.traits.imageTraits.subresourceRange.baseMipLevel + info.traits.imageTraits.subresourceRange.levelCount);
             range.imageSubresourceRange.layerCount = std::max(range.imageSubresourceRange.layerCount,
                 info.traits.imageTraits.subresourceRange.baseArrayLayer + info.traits.imageTraits.subresourceRange.layerCount);
-            range.bufferSize = std::max(range.bufferSize, info.traits.bufferTraits.offset + info.traits.bufferTraits.offset);
+            range.bufferSize = std::max(range.bufferSize, info.traits.bufferTraits.offset + info.traits.bufferTraits.size);
         }
     }
 
@@ -1457,15 +1470,15 @@ static bool placeBarriers(_impl::RenderGraphImpl &renderGraph) {
 RenderGraph egn::rg::buildRenderGraph(RenderGraphBuilder const &builder, void *data) {
     ZoneScoped;
 
-    _impl::RenderGraphImpl *renderGraph = new _impl::RenderGraphImpl;
+    std::unique_ptr<_impl::RenderGraphImpl> renderGraph(new _impl::RenderGraphImpl);
 
-    if(!setupRenderGraph(std::move(builder), data, *renderGraph)) {
+    if(!setupRenderGraph(builder, data, *renderGraph)) {
         LOG_ERROR("Failed to set up render graph!");
         return RenderGraph(nullptr);
     }
 
     for(auto const &[_, pass] : renderGraph->passes) {
-        if(pass.reads.empty()) {
+        if(pass.reads.empty() && pass.explicitPassDependencies.empty()) {
             if(!processPass(pass.name, *renderGraph, renderGraph->passes.size() * 4)) {
                 LOG_ERROR("Failed to order render graph!");
                 return RenderGraph(nullptr);
@@ -1509,5 +1522,5 @@ RenderGraph egn::rg::buildRenderGraph(RenderGraphBuilder const &builder, void *d
         return RenderGraph(nullptr);
     }
 
-    return RenderGraph(renderGraph);
+    return RenderGraph(renderGraph.release());
 }
