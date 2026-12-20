@@ -22,12 +22,6 @@ egn::Entity ControlledCamera::create(egn::RestrictedEntity<egn::Window> window, 
     };
     return e;
 }
-static void updateOrientation(glm::vec2 offset, glm::quat &q) {
-    auto newOrientation = glm::normalize(glm::angleAxis(glm::radians(offset.y), glm::vec3{ 1, 0, 0 }) * q *
-                                         glm::angleAxis(glm::radians(offset.x), glm::vec3{ 0, 1, 0 }));
-    if(glm::abs(glm::vec3(glm::inverse(glm::mat4_cast(newOrientation)) * glm::vec4{ 0, 0, -1, 0 }).y) < 0.99)
-        q = { newOrientation };
-}
 
 void ControlledCamera::update(egn::Registry &reg, float dt) {
     for(egn::Entity eCamera : reg.view<ControlledCamera, egn::WindowEventListener>()) {
@@ -45,7 +39,7 @@ void ControlledCamera::update(egn::Registry &reg, float dt) {
         ////////////////////////////////////////////////////////////////////////////////////////////////////
 
         glm::vec3 velocity{ 0, 0, 0 };
-        glm::vec2 arrowOffset(0, 0);
+        glm::vec2 rotVel{0, 0};
         if(camera.locked) {
             if(glfwGetKey(window.handle, GLFW_KEY_W) == GLFW_PRESS)
                 velocity += forward;
@@ -60,21 +54,25 @@ void ControlledCamera::update(egn::Registry &reg, float dt) {
             if(glfwGetKey(window.handle, GLFW_KEY_Q) == GLFW_PRESS)
                 velocity -= up;
 
-            if(glfwGetKey(window.handle, GLFW_KEY_UP) == GLFW_PRESS)
-                arrowOffset -= glm::vec2{ 0, 1 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_DOWN) == GLFW_PRESS)
-                arrowOffset += glm::vec2{ 0, 1 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_RIGHT) == GLFW_PRESS)
-                arrowOffset += glm::vec2{ 1, 0 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_LEFT) == GLFW_PRESS)
-                arrowOffset -= glm::vec2{ 1, 0 } * camera.sensitivity * 4.0f;
+
+            if(glfwGetKey(window.handle, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_K) == GLFW_PRESS) 
+                rotVel -= glm::vec2{ 0, 1 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_DOWN) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_J) == GLFW_PRESS)
+                rotVel += glm::vec2{ 0, 1 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_RIGHT) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_L) == GLFW_PRESS)
+                rotVel += glm::vec2{ 1, 0 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_LEFT) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_H) == GLFW_PRESS)
+                rotVel -= glm::vec2{ 1, 0 } * camera.sensitivity * 50.0f;
         }
         if(velocity != glm::vec3{ 0 })
             velocity = { glm::normalize(velocity) };
         velocity *= camera.speed * (glfwGetKey(window.handle, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? camera.boost : 1);
         cameraPosition.position += velocity * dt;
 
-        updateOrientation(arrowOffset, cameraPosition.orientation);
+        camera.rotation.velocity += rotVel;
+        camera.rotation.falloff = rotVel == glm::vec2(0) ? glm::vec2(10) : glm::vec2(1);
+        camera.rotation.edges = glm::vec2(0, 25);
+        camera.rotation.update(dt);
 
         for(; !listener.keyEvents.empty(); listener.keyEvents.pop()) {
             auto const &event = listener.keyEvents.front();
@@ -87,12 +85,21 @@ void ControlledCamera::update(egn::Registry &reg, float dt) {
 
         for(; !listener.cursorPosEvents.empty(); listener.cursorPosEvents.pop()) {
             auto const &event = listener.cursorPosEvents.front();
-            glm::vec2 offset = glm::vec2(event.delta) * camera.sensitivity;
-
-            if(!camera.firstTimeMovingMouse && camera.locked)
-                updateOrientation(offset, cameraPosition.orientation);
+            
+            if(!camera.firstTimeMovingMouse && camera.locked) {
+                camera.rotation.value += glm::vec2(event.delta) * camera.sensitivity;
+                camera.rotation.velocity = glm::vec2(0);
+            }
             camera.firstTimeMovingMouse = false;
         }
+        
+
+        if(glm::abs(camera.rotation.value.y) > 90.0f) {
+            camera.rotation.value.y = glm::clamp(camera.rotation.value.y, -90.0f, 90.0f);
+            camera.rotation.velocity.y = 0.0f;
+        }
+        cameraPosition.orientation = glm::normalize(glm::angleAxis(glm::radians(camera.rotation.value.y), glm::vec3{ 1, 0, 0 }) *
+                                            glm::angleAxis(glm::radians(camera.rotation.value.x), glm::vec3{ 0, 1, 0 }));
 
         for(; !listener.scrollEvents.empty(); listener.scrollEvents.pop()) {
             auto const &event = listener.scrollEvents.front();

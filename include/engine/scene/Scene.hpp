@@ -195,7 +195,7 @@ struct AnimationTransition {
     std::string to;
     float factor = 0;
     float factorPerSecond = 1; // how much does transition factor change per second
-    ease::FuncPtr easeFunction = ease::linear;
+    ease::FuncPtr<float> easeFunction = ease::linear;
 };
 
 void animate(RestrictedEntityAll<ModelInstance, CurrentAnimation> entity, float deltatime);

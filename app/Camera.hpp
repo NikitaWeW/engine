@@ -1,4 +1,5 @@
 #pragma once
+#include "VelocityVariable.hpp"
 #include "glm/gtc/quaternion.hpp"
 #include "engine/core/ECS.hpp"
 #include "engine/io/Window.hpp"
@@ -23,7 +24,7 @@ struct ControlledCamera {
     float sensitivity = 0.1;
     bool firstTimeMovingMouse = true;
     bool locked = true;
-
+    VelocityVariable<glm::vec2> rotation;
 
     static egn::Entity create(egn::RestrictedEntity<egn::Window> window, glm::vec3 pos = { 0, 0, 0 }, glm::vec3 target = { 0, 0, -10 });
     static void update(egn::Registry &reg, float dt);

@@ -126,28 +126,11 @@ namespace _impl {
     bool setupRenderGraph(::egn::rg::RenderGraphBuilder const &, void *, RenderGraphImpl &);
 }
 
-struct RenderingAttachmentInfo {
-    std::string name;
-    VkAttachmentLoadOp loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    VkAttachmentStoreOp storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    VkClearValue clearValue = { };
-    VkResolveModeFlagBits resolveMode = VK_RESOLVE_MODE_NONE;
-    std::string resolveImage;
-};
-struct RenderingInfo {
-    VkRect2D renderArea;
-    std::vector<RenderingAttachmentInfo> colorAttachments;
-    RenderingAttachmentInfo depthAttachment;
-    RenderingAttachmentInfo stencilAttachment;
-    uint32_t layerCount = 0;
-    VkRenderingFlags flags;
-};
 class RenderPassBuilder {
 private:
     std::vector<ResourceReadUsage> mReads;
     std::vector<ResourceUsage> mWrites;
     std::vector<std::string> mExplicitDependencies;
-    std::optional<RenderingInfo> mRenderingInfo;
 
     RenderGraphResourceBuilder *mResourceBuilder = nullptr;
 public:
@@ -161,7 +144,6 @@ public:
     void addResourceWrite(ResourceUsage const &resource);
     /// @brief Tells the builder that the pass must be executed only after passName.
     void addExplicitDependency(std::string_view passName);
-    void addRenderingInfo(RenderingInfo const &info);
 
     std::vector<ResourceReadUsage> const &getReads() const;
     std::vector<ResourceUsage> const &getWrites() const;
@@ -290,7 +272,6 @@ struct RenderPass {
     std::vector<std::string> explicitPassDependents;
     std::vector<Barrier> barriers;
     VkQueueFlagBits queue;
-    RenderingInfo renderingInfo; // If queue == VK_QUEUE_GRAPHICS_BIT
     std::unique_ptr<IRenderPassStorage> storage;
 };
 

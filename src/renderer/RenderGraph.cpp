@@ -137,9 +137,6 @@ void RenderPassBuilder::addResourceWrite(ResourceUsage const &resource) {
 void RenderPassBuilder::addExplicitDependency(std::string_view passName) {
     mExplicitDependencies.emplace_back(passName);
 }
-void RenderPassBuilder::addRenderingInfo(RenderingInfo const &info) {
-    mRenderingInfo = info;
-}
 
 std::vector<ResourceReadUsage> const &RenderPassBuilder::getReads() const {
     return mReads;
