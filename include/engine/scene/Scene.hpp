@@ -74,7 +74,7 @@ struct Image {
 };
 
 struct Texture {
-    Image image;
+    Entity image; // egn::Image
     std::string path;
     unsigned mipLevels = 1;
     bool linearSampling = false;
@@ -91,12 +91,12 @@ struct Texture {
 struct Material {
     /// @brief Contains entities with the Texture component, invalid if not present.
     struct Textures {
-        ecs::entity albedo = 0;
-        ecs::entity metallic = 0;
-        ecs::entity roughness = 0;
-        ecs::entity ambient = 0;
-        ecs::entity normal = 0;
-        ecs::entity displacement = 0;
+        Entity albedo = INVALID_ENTITY;
+        Entity metallic = INVALID_ENTITY;
+        Entity roughness = INVALID_ENTITY;
+        Entity ambient = INVALID_ENTITY;
+        Entity normal = INVALID_ENTITY;
+        Entity displacement = INVALID_ENTITY;
     } textures;
     struct Properties {
         glm::vec3 ambient;

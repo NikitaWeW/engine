@@ -5,10 +5,10 @@
 
 using namespace egn;
 
-TextureLoader::TextureLoader(ecs::registry &reg) {
+TextureLoader::TextureLoader(Registry &reg) {
     mReg = &reg;
 }
-static ecs::entity makeImage(unsigned char *buff, unsigned width, unsigned height, unsigned numChannels, ecs::registry &reg, std::string_view path) {
+static Entity makeImage(unsigned char *buff, unsigned width, unsigned height, unsigned numChannels, Registry &reg, std::string_view path) {
     if(!buff) {
         LOG_ERROR("failed to load texture: \"{}\"!: {}", path, stbi_failure_reason());
         return INVALID_ENTITY;
@@ -25,22 +25,27 @@ static ecs::entity makeImage(unsigned char *buff, unsigned width, unsigned heigh
         format.packing.a = 8;
     format.type = ImageFormat::Type::UNORM;
 
-    Texture texture;
-    texture.image = { .pixels = std::vector<unsigned char>(buff, buff + width * height * numChannels),
+    auto e = reg.create();
+    Image &image = e.emplace<Image>(Image{
+        .pixels = std::vector<unsigned char>(buff, buff + width * height * numChannels),
         .format = format,
-        .dimensions = { static_cast<unsigned int>(width), static_cast<unsigned int>(height) } };
+        .dimensions = { static_cast<unsigned int>(width), static_cast<unsigned int>(height), },
+    });
+    Texture &texture = e.emplace<Texture>();
     texture.path = path;
-    texture.numMipLevels = static_cast<uint32_t>(glm::ceil(glm::log2(std::max(texture.image.dimensions.width, texture.image.dimensions.height))));
-    texture.linearSampling = texture.image.dimensions.width * texture.image.dimensions.height > 100 * 100 && texture.numMipLevels > 1;
+    texture.numMipLevels = static_cast<uint32_t>(glm::ceil(glm::log2(std::max(image.dimensions.width, image.dimensions.height))));
+    texture.linearSampling = image.dimensions.width * image.dimensions.height > 100 * 100 && texture.numMipLevels > 1;
+    texture.image = e;
+
     stbi_image_free(buff);
 
-    return reg.create(std::move(texture));
+    return e;
 }
-ecs::entity TextureLoader::loadFromFile(std::string_view path, TextureLoaderOptions options) {
+Entity TextureLoader::loadFromFile(std::string_view path, TextureLoaderOptions options) {
     assert(mReg && "Uninitialized TextureLoader!");
 
     for(auto e_texture : mReg->view<Texture>())
-        if(mReg->get<Texture>(e_texture).path == path)
+        if(e_texture.get<Texture>().path == path)
             return e_texture;
 
     int width = 0, height = 0, numChannels = 0;
@@ -51,7 +56,7 @@ ecs::entity TextureLoader::loadFromFile(std::string_view path, TextureLoaderOpti
 
     return makeImage(buff, width, height, numChannels, *mReg, path);
 }
-ecs::entity TextureLoader::loadFromMemory(void const *data, size_t size, TextureLoaderOptions options) {
+Entity TextureLoader::loadFromMemory(void const *data, size_t size, TextureLoaderOptions options) {
     assert(mReg && "Uninitialized TextureLoader!");
 
     int width = 0, height = 0, numChannels = 0;

@@ -139,54 +139,62 @@ ResourceAllocator::~ResourceAllocator() {
     }
 }
 uint32_t ResourceAllocator::processImage(Entity eImage) {
-    assert(eImage.valid() && (eImage.contains<Texture>()) && "Invalid model!");
+    assert(eImage.valid() && (eImage.contains<Image>()) && "Invalid model!");
     assert(mCommandBuffer && "ResourceAllocator uninitialized! (Make sure to not use the default constructor)");
-    if(!eImage.contains<vk::Image>() && eImage.contains<Texture>()) {
-        auto &image = eImage.get<Texture>();
+    if(!eImage.contains<vk::Image>() && eImage.contains<Image>()) {
+        auto &image = eImage.get<Image>();
 
         // if(image.bitmap.numComponents == 3)
         //     LOG_WARN("Making R32G32B32 texture2D \"{}\". Maybe change it to 32 bits or something...", image.path);
 
-        VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        switch(image.addressMode) {
-            case Texture::AddressMode::Repeat: addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
-            case Texture::AddressMode::MirroredRepeat: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
-            case Texture::AddressMode::ClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;
-            case Texture::AddressMode::ClampToBorder: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; break;
-            case Texture::AddressMode::MirrorClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;
-            default: LOG_WARN("Unknown address mode in {}!", eImage); break;
-        }
         vk::ImageCreateInfo ci{
             .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
             .allocInfo = mAllocInfo,
             .commandBuffer = mCommandBuffer,
             .image = {
                 .imageType = VK_IMAGE_TYPE_2D,
-                .format = toVkFormat(image.image.format),
+                .format = toVkFormat(image.format),
                 .dimensions = {
-                    .width = image.image.dimensions.width,
-                    .height = image.image.dimensions.height,
-                    .depth = image.image.dimensions.depth,
-                    .mipLevels = image.numMipLevels,
-                    .arrayLayers = image.image.dimensions.arrayLayers,
-                },
-                .sampler = {
-                    .magFilter = image.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-                    .minFilter = image.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-                    .mipmapMode = image.linearSampling ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR,
-                    .addressModeU = addressMode,
-                    .addressModeV = addressMode,
-                    .addressModeW = addressMode,
-                    .anisotropyEnable = image.linearSampling,
+                    .width = image.dimensions.width,
+                    .height = image.dimensions.height,
+                    .depth = image.dimensions.depth,
+                    .arrayLayers = image.dimensions.arrayLayers,
                 },
                 .view = {
                     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                     .viewType = VK_IMAGE_VIEW_TYPE_2D
                 },
             },
-            .data = image.image.pixels.data(),
-            .name = image.path
+            .data = image.pixels.data(),
         };
+
+        if(eImage.contains<Texture>()) {
+            auto &texture = eImage.get<Texture>();
+            ci.name = texture.path;
+
+            VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            switch(texture.addressMode) {
+                case Texture::AddressMode::Repeat: addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
+                case Texture::AddressMode::MirroredRepeat: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
+                case Texture::AddressMode::ClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;
+                case Texture::AddressMode::ClampToBorder: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; break;
+                case Texture::AddressMode::MirrorClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;
+                default: LOG_WARN("Unknown address mode in {}!", eImage); break;
+            }
+
+            ci.image.sampler = {
+                .magFilter = texture.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                .minFilter = texture.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                .mipmapMode = texture.linearSampling ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                .addressModeU = addressMode,
+                .addressModeV = addressMode,
+                .addressModeW = addressMode,
+                .anisotropyEnable = texture.linearSampling,
+            };
+
+            ci.image.dimensions.mipLevels = texture.numMipLevels;
+        }
+
         eImage.emplace<vk::Image>(vk::makeImage(ci));
         eImage.emplace<ImageIndex>(static_cast<uint32_t>(mProcessedImages.size()));
         eImage.name(ci.name);

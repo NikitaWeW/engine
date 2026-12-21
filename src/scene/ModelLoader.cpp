@@ -399,31 +399,31 @@ struct egn::ModelLoaderImpl {
     uint mFlags = 0; // Assimp flags used when loading
     aiScene const *mScene = nullptr;
     Model *mModel = nullptr;
-    ecs::registry *mRegistry = nullptr;
+    Registry *mRegistry = nullptr;
 
     // === === === ===
-    ModelLoaderImpl(ecs::registry &reg);
-    ecs::entity fromRawAssimpTexture(aiTexture const *texture);
-    void loadMaterialTexture(aiMaterial const *material, aiTextureType const type, ecs::entity &out);
+    ModelLoaderImpl(Registry &reg);
+    Entity fromRawAssimpTexture(aiTexture const *texture);
+    void loadMaterialTexture(aiMaterial const *material, aiTextureType const type, Entity &out);
     Material convertMaterial(aiMaterial const *aimaterial, Material::Properties const &defaultProperties);
     Mesh processMesh(aiMesh const *aimesh, glm::mat4 const &transform);
-    ecs::entity load();
+    Entity load();
     void processNodeMeshes(aiNode const *node, glm::mat4 parentTransform = glm::mat4{ 1.0f });
     Animation processAnimation(aiAnimation const *animation);
-    ecs::entity processLight(aiLight const *light);
+    Entity processLight(aiLight const *light);
 };
 
-ModelLoaderImpl::ModelLoaderImpl(ecs::registry &reg) {
+ModelLoaderImpl::ModelLoaderImpl(Registry &reg) {
     MODEL_LOADER_PROFILE;
 
     mRegistry = &reg;
-    ecs::entity white = 0;
-    ecs::entity normal = 0;
-    ecs::entity black = 0;
-    ecs::entity tile = 0;
+    Entity white;
+    Entity normal;
+    Entity black;
+    Entity tile;
 
-    for(ecs::entity e_texture : mRegistry->view<Texture>()) {
-        auto &texture = mRegistry->get<Texture>(e_texture);
+    for(Entity e_texture : mRegistry->view<Texture>()) {
+        auto &texture = e_texture.get<Texture>();
 
         if(texture.path == "default/white")
             white = e_texture;
@@ -436,53 +436,52 @@ ModelLoaderImpl::ModelLoaderImpl(ecs::registry &reg) {
     }
 
     if(!white) {
-        white = mRegistry->create(Texture{
-            .image ={
-                .pixels = { 255, 255, 255 },
-                .format = IMAGE_FORMAT_R8G8B8_UNORM,
-                .dimensions = { 1, 1 },
-            },
-            .path = "default/white",
+        white = mRegistry->create();
+        white.emplace<Image>(Image{
+            .pixels = { 255, 255, 255 },
+            .format = IMAGE_FORMAT_R8G8B8_UNORM,
+            .dimensions = { 1, 1 },
         });
+        white.emplace<Texture>(Texture{ .image = white, .path = "default/white" });
     }
-    if(!normal)
-        normal = mRegistry->create(Texture{
-            .image = {
-                .pixels = { 128, 128, 255 },
-                .format = IMAGE_FORMAT_R8G8B8_UNORM,
-                .dimensions = { 1, 1 },
-            },
-            .path = "default/normal",
+    if(!normal) {
+        normal = mRegistry->create();
+        normal.emplace<Image>(Image{
+            .pixels = { 128, 128, 255 },
+            .format = IMAGE_FORMAT_R8G8B8_UNORM,
+            .dimensions = { 1, 1 },
         });
-    if(!black)
-        black = mRegistry->create(Texture{
-            .image = {
-                .pixels = { 0, 0, 0 },
-                .format = IMAGE_FORMAT_R8G8B8_UNORM,
-                .dimensions = { 1, 1 },
-            },
-            .path = "default/black",
+        normal.emplace<Texture>(Texture{ .image = normal, .path = "default/normal" });
+    }
+    if(!black) {
+        black = mRegistry->create();
+        black.emplace<Image>(Image{
+            .pixels = { 0, 0, 0 },
+            .format = IMAGE_FORMAT_R8G8B8_UNORM,
+            .dimensions = { 1, 1 },
         });
-    if(!tile)
-        tile = mRegistry ->create(Texture{
-            .image = {
-                .pixels = { 
-                    // clang-format off
-                    255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
-                    128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
-                    255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
-                    128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
-                    255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
-                    128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
-                    255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
-                    128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255 
-                    // clang-format on
-                },
-                .format = IMAGE_FORMAT_R8G8B8_UNORM,
-                .dimensions = { 8, 8 },
+        black.emplace<Texture>(Texture{ .image = black, .path = "default/black" });
+    }
+    if(!tile) {
+        tile = mRegistry->create();
+        tile.emplace<Image>(Image{
+            .pixels = { 
+                // clang-format off
+                255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
+                128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
+                255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
+                128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
+                255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
+                128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 
+                255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 
+                128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255, 128, 128, 128, 255, 255, 255 
+                // clang-format on
             },
-            .path = "default/tile",
+            .format = IMAGE_FORMAT_R8G8B8_UNORM,
+            .dimensions = { 8, 8 },
         });
+        tile.emplace<Texture>(Texture{ .image = tile, .path = "default/tile" });
+    }
 
     mDefaultMaterial = {
         .textures = {
@@ -516,7 +515,7 @@ Material ModelLoader::getDefaultMaterial() const {
 
     return mImpl->mDefaultMaterial;
 }
-ecs::entity ModelLoaderImpl::fromRawAssimpTexture(aiTexture const *texture) {
+Entity ModelLoaderImpl::fromRawAssimpTexture(aiTexture const *texture) {
     MODEL_LOADER_PROFILE;
 
     assert(texture->mHeight == 0);
@@ -528,8 +527,7 @@ ecs::entity ModelLoaderImpl::fromRawAssimpTexture(aiTexture const *texture) {
         return INVALID_ENTITY;
     }
 
-    Texture result;
-    result.image = Image{
+    Image result{
         .format = IMAGE_FORMAT_R8G8B8A8_UNORM,
         .dimensions = {
             .width = texture->mWidth,
@@ -540,16 +538,21 @@ ecs::entity ModelLoaderImpl::fromRawAssimpTexture(aiTexture const *texture) {
 
     for(size_t i = 0; i < width * height; ++i) {
         aiTexel const &texel = texture->pcData[i];
-        auto pos = result.image.offsetOf({static_cast<unsigned>(i % width), static_cast<unsigned>(i / width)});
-        *reinterpret_cast<glm::vec<4, unsigned char> *>(&result.image.pixels[pos]) = { /* u8ToFloat */ (texel.r),
+        auto pos = result.offsetOf({ static_cast<unsigned>(i % width), static_cast<unsigned>(i / width) });
+        *reinterpret_cast<glm::vec<4, unsigned char> *>(&result.pixels[pos]) = { /* u8ToFloat */ (texel.r),
             /* u8ToFloat */ (texel.g),
             /* u8ToFloat */ (texel.b),
             /* u8ToFloat */ (texel.a) };
     }
 
-    return mRegistry->create(std::move(result));
+    auto e = mRegistry->create();
+    e.emplace<Image>(std::move(result));
+    e.emplace<Texture>(Texture{
+        .image = e,
+    });
+    return e;
 }
-void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureType const type, ecs::entity &out) {
+void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureType const type, Entity &out) {
     MODEL_LOADER_PROFILE;
 
     if(material->GetTextureCount(type) == 0 || out)
@@ -566,7 +569,7 @@ void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureT
         if(embedded->mHeight == 0) {
             MODEL_LOADER_TRACE("Loading embedded compressed texture \"{}\"", embedded->mFilename.C_Str());
             out = mTextureLoader.loadFromMemory(embedded->pcData, embedded->mWidth, mOptions.textureOptions);
-            mRegistry->get<Texture>(out).path = embedded->mFilename.C_Str();
+            out.get<Texture>().path = embedded->mFilename.C_Str();
         } else {
             MODEL_LOADER_TRACE("Loading embedded raw texture \"{}\"", embedded->mFilename.C_Str());
             out = fromRawAssimpTexture(embedded);
@@ -579,7 +582,7 @@ void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureT
     }
 
     if(out && type == aiTextureType_DIFFUSE) {
-        mRegistry->get<Texture>(out).image.format.type = ImageFormat::Type::SRGB;
+        out.get<Texture>().image.get<Image>().format.type = ImageFormat::Type::SRGB;
     }
 }
 Material ModelLoaderImpl::convertMaterial(aiMaterial const *aimaterial, Material::Properties const &defaultProperties) {
@@ -721,10 +724,10 @@ void calculateParent(Model::Skeleton &skeleton, aiNode const *node, int parent) 
         calculateParent(skeleton, node->mChildren[i], parent);
     }
 }
-ecs::entity ModelLoaderImpl::processLight([[maybe_unused]] aiLight const *light) {
+Entity ModelLoaderImpl::processLight([[maybe_unused]] aiLight const *light) {
     MODEL_LOADER_PROFILE;
 
-    return 0;
+    return INVALID_ENTITY;
     // switch(light->mType)
     // {
     // case aiLightSource_POINT:
@@ -775,7 +778,7 @@ ecs::entity ModelLoaderImpl::processLight([[maybe_unused]] aiLight const *light)
     // }
 }
 
-ecs::entity ModelLoaderImpl::load() {
+Entity ModelLoaderImpl::load() {
     MODEL_LOADER_PROFILE;
 
     if(mScene->HasMeshes()) {
@@ -808,7 +811,7 @@ ecs::entity ModelLoaderImpl::load() {
     return eModel;
 }
 
-ModelLoader::ModelLoader(ecs::registry &reg) {
+ModelLoader::ModelLoader(Registry &reg) {
     mImpl = new ModelLoaderImpl{ reg };
     mImpl->mTextureLoader = TextureLoader{ *mImpl->mRegistry };
 }
@@ -855,12 +858,12 @@ static uint setFlags(ModelLoaderOptions options, Assimp::Importer &importer) {
 
     return flags;
 }
-ecs::entity ModelLoader::loadFromFile(std::string_view path, ModelLoaderOptions options) {
+Entity ModelLoader::loadFromFile(std::string_view path, ModelLoaderOptions options) {
     MODEL_LOADER_PROFILE;
 
     assert(mImpl && "Invalid loader! (make sure to not use default constructor when making an actual loader)");
     for(auto e_model : mImpl->mRegistry->view<Model>())
-        if(mImpl->mRegistry->get<Model>(e_model).path == path)
+        if(e_model.get<Model>().path == path)
             return e_model;
 
     MODEL_LOADER_TRACE("---");
@@ -888,13 +891,13 @@ ecs::entity ModelLoader::loadFromFile(std::string_view path, ModelLoaderOptions 
     mImpl->mOptions = { };
     return eModel;
 }
-ecs::entity ModelLoader::loadFromMemory(void const *data, size_t size, ModelLoaderOptions options) {
+Entity ModelLoader::loadFromMemory(void const *data, size_t size, ModelLoaderOptions options) {
     MODEL_LOADER_PROFILE;
 
     assert(mImpl && "Invalid loader! (make sure to not use default constructor when making an actual loader)");
     if(!mImpl) {
         LOG_ERROR("Invalid model loader! (make sure to not use default constructor when making an actual loader)");
-        return 0;
+        return INVALID_ENTITY;
     }
     MODEL_LOADER_TRACE("---");
     MODEL_LOADER_TRACE("Loading model from memory");

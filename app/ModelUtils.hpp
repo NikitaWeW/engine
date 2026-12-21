@@ -42,12 +42,13 @@ inline std::string printTexture(egn::Entity e) {
     if(!e.valid() || !e.contains<egn::Texture>())
         return fmt::format("{}", e);
     auto const &texture2D = e.get<egn::Texture>();
+    auto const &image = texture2D.image.get<egn::Image>();
     return fmt::format("{}, \"{:<30} {}x{}, {:>3} {} mips",
         e,
         texture2D.path + "\",",
-        texture2D.image.dimensions.width,
-        texture2D.image.dimensions.height,
-        printFormat(texture2D.image.format),
+        image.dimensions.width,
+        image.dimensions.height,
+        printFormat(image.format),
         texture2D.numMipLevels);
 }
 [[maybe_unused]] [[nodiscard]] inline std::string printModelData(egn::Entity e) {
@@ -98,7 +99,7 @@ inline std::string printTexture(egn::Entity e) {
     return ss.str();
 }
 inline egn::Entity loadTexture(egn::Registry &reg, std::string_view path, bool required = true, bool flip = false) {
-    static egn::TextureLoader loader(reg.getReg());
+    static egn::TextureLoader loader(reg);
 
     egn::TextureLoaderOptions options{
         .flip = flip,
@@ -118,7 +119,7 @@ inline egn::Entity loadTexture(egn::Registry &reg, std::string_view path, bool r
     return eTexture;
 }
 static egn::Entity loadModel(egn::Registry &reg, std::string_view path, std::optional<egn::Material::Textures> textures = { }, bool required = true) {
-    static egn::ModelLoader loader(reg.getReg());
+    static egn::ModelLoader loader(reg);
     static auto smoothPaths = getSmoothShadedModelPaths();
 
     egn::ModelLoaderOptions options{

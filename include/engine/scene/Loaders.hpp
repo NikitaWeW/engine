@@ -24,7 +24,7 @@ public:
     /// @brief Construct an invalid loader.
     ModelLoader() = default;
     /// @brief Construct a valid loader.
-    explicit ModelLoader(ecs::registry &reg);
+    explicit ModelLoader(Registry &reg);
     ModelLoader(ModelLoader &&) = default;
     ModelLoader &operator=(ModelLoader &&) = default;
 
@@ -35,13 +35,13 @@ public:
     /// @brief Load a model from file.
     /// @param path The path to the file
     /// @param options The options for loading the model.
-    ecs::entity loadFromFile(std::string_view path, ModelLoaderOptions options = { });
+    Entity loadFromFile(std::string_view path, ModelLoaderOptions options = { });
 
     /// @brief Load a model from bytes.
     /// @param data The pointer to the model data.
     /// @param size The size of @p data.
     /// @param options The options for loading the model.
-    ecs::entity loadFromMemory(void const *data, size_t size, ModelLoaderOptions options = { });
+    Entity loadFromMemory(void const *data, size_t size, ModelLoaderOptions options = { });
 
     /// @brief Get the default material.
     /// This material may be (partially) applied to meshes without some parameters or textures.
@@ -51,24 +51,24 @@ public:
 
 class TextureLoader {
 private:
-    ecs::registry *mReg;
+    Registry *mReg;
 public:
     /// @brief Construct an invalid loader.
     TextureLoader() = default;
 
     /// @brief Construct a valid loader.
-    explicit TextureLoader(ecs::registry &reg);
+    explicit TextureLoader(Registry &reg);
 
     /// @brief Load a texture from file.
     /// @param path The path to the file
     /// @param options The options for loading the texture.
-    ecs::entity loadFromFile(std::string_view path, TextureLoaderOptions options = { });
+    Entity loadFromFile(std::string_view path, TextureLoaderOptions options = { });
 
     /// @brief Load a texture from bytes.
     /// @param data The pointer to the texture data.
     /// @param size The size of @p data.
     /// @param options The options for loading the texture.
-    ecs::entity loadFromMemory(void const *data, size_t size, TextureLoaderOptions options = { });
+    Entity loadFromMemory(void const *data, size_t size, TextureLoaderOptions options = { });
 };
 
 } // namespace egn

@@ -161,7 +161,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
     }
 
     if(ENABLE_BONE_DEBUG && !passData.debugBonePipeline.valid()) {
-        ModelLoader loader(renderer.reg().getReg());
+        ModelLoader loader(renderer.reg());
         passData.debugBoneModel = Entity(&renderer.reg(), loader.loadFromFile("assets/models/vector.glb"));
         passData.debugBonePipeline = makePipeline(renderer.reg(), renderer.device().device, "DebugBone.glsl", {
             .dynamicState = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR},
