@@ -601,7 +601,7 @@ static void runBlitPass(swapchain_blit_data &passData, VkCommandBuffer cb, void 
 
 static void updateResourceAllocator(EngineRendererImpl &renderer, Registry &reg) {
     renderer.resourceAllocator.begin();
-    for(auto eTexture : reg.view<egn::Texture>(egn::exclude<vk::Image>{ })) {
+    for(auto eTexture : reg.view<egn::Image>(egn::exclude<vk::Image>{ })) {
         renderer.resourceAllocator.processImage(eTexture);
     }
     for(auto eTexture : reg.view<egn::Model>(egn::exclude<egn::VulkanModel>{ })) {

@@ -22,6 +22,9 @@ set(ASSIMP_BUILD_TESTS OFF)
 set(ASSIMP_INSTALL OFF)
 set(ASSIMP_WARNINGS_AS_ERRORS OF)
 
+set(MSDFGEN_CORE_ONLY ON)
+set(CLAY_INCLUDE_ALL_EXAMPLES OFF)
+
 # set(TRACY_ENABLE ON) # From the cli
 
 CPMAddPackage(
@@ -45,6 +48,7 @@ CPMAddPackage("gh:KhronosGroup/Spirv-Reflect#vulkan-sdk-1.4.341.0")
 CPMAddPackage("gh:jeremy-rifkin/cpptrace#v1.0.4")
 CPMAddPackage("gh:nlohmann/json#v3.12.0")
 CPMAddPackage("gh:KhronosGroup/Spirv-Headers#vulkan-sdk-1.4.341.0")
+CPMAddPackage("gh:Chlumsky/msdfgen#ec84cd5")
 
 # CPMAddPackage(URI "gh:facebook/zstd#82d322c" FORCE ON)
 # add_library(zstd::libzstd_static ALIAS libzstd_static)
@@ -69,12 +73,14 @@ message(STATUS "Found slang: \"${slang_DIR}\"")
 
 set(ENGINE_SOURCE
     "vendor/stb.c"
+    "vendor/clay.c"
     "vendor/vk_mem_alloc.cpp"
 
     "src/renderer/RenderGraph.cpp"
     "src/renderer/ResourceManager.cpp"
     "src/renderer/RenderGraphRenderer.cpp"
     "src/renderer/EngineRenderer.cpp"
+    "src/renderer/UiRenderer.cpp"
 
     "src/scene/ModelLoader.cpp"
     "src/scene/TextureLoader.cpp"
