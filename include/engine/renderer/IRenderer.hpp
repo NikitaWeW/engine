@@ -29,7 +29,7 @@ public:
 
     /// Prepares for the frame (update resources, etc.)
     /// @param frameIndex The index of the frame in flight, not the actual continuous frame.
-    virtual void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex) = 0;
+    virtual void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float dt) = 0;
 
     /// Records the rendering of the target given by preFrame to these command buffers.
     virtual void render(CommandBuffers &commandBuffers) = 0;

@@ -73,19 +73,20 @@ struct Image {
     }
 };
 
+enum class ImageAddressMode {
+    Repeat,
+    MirroredRepeat,
+    ClampToEdge,
+    ClampToBorder,
+    MirrorClampToEdge,
+};
 struct Texture {
     Entity image; // egn::Image
     std::string path;
     unsigned mipLevels = 1;
     bool linearSampling = false;
     unsigned numMipLevels = 1;
-    enum class AddressMode {
-        Repeat,
-        MirroredRepeat,
-        ClampToEdge,
-        ClampToBorder,
-        MirrorClampToEdge,
-    } addressMode = AddressMode::Repeat;
+    ImageAddressMode addressMode = ImageAddressMode::Repeat
 };
 
 struct Material {

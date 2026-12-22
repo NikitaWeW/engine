@@ -5,20 +5,20 @@
 
 namespace egn {
 
-class EngineRenderer : public RenderGraphRenderer {
+class SceneRenderer : public RenderGraphRenderer {
 private:
     struct EngineRendererImpl *mImpl = nullptr;
 public:
-    EngineRenderer(Registry &reg, vk::Device const &device);
-    EngineRenderer(EngineRenderer &&o);
-    EngineRenderer &operator=(EngineRenderer &&o);
-    ~EngineRenderer();
+    SceneRenderer(Registry &reg, vk::Device const &device);
+    SceneRenderer(SceneRenderer &&o);
+    SceneRenderer &operator=(SceneRenderer &&o);
+    ~SceneRenderer();
 
-    EngineRenderer(EngineRenderer const &) = delete;
-    EngineRenderer &operator=(EngineRenderer const &) = delete;
+    SceneRenderer(SceneRenderer const &) = delete;
+    SceneRenderer &operator=(SceneRenderer const &) = delete;
 
     void setCamera(RestrictedEntity<Camera3D> camera);
-    void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex);
+    void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float deltatime);
     void render(CommandBuffers &commandBuffers);
 };
 
@@ -37,7 +37,7 @@ private:
     Entity mCamera;
     uint mFrameIndex = 0;
 
-    friend EngineRenderer;
+    friend SceneRenderer;
 public:
     inline Registry &reg() {
         return *mReg;

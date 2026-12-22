@@ -20,7 +20,7 @@ class TestScene : public IScene {
 protected:
     egn::Entity mEventListener;
     egn::Entity mCamera;
-    std::unique_ptr<egn::EngineRenderer> mRenderer;
+    std::unique_ptr<egn::SceneRenderer> mRenderer;
     egn::vk::Device mDevice;
 
     float mRuntime = 0.0f;

@@ -39,7 +39,7 @@ static void assetGrid(egn::Registry &reg, std::vector<egn::Entity> const &props,
 
 void scene::TestScene::setupRenderer(egn::Registry &reg, egn::IRenderer **renderer, egn::vk::Device const &device) {
     mDevice = device;
-    mRenderer = std::make_unique<egn::EngineRenderer>(reg, mDevice);
+    mRenderer = std::make_unique<egn::SceneRenderer>(reg, mDevice);
     mRenderer->setCamera(mCamera);
 
     addCustomGraphics();

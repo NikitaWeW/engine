@@ -19,7 +19,7 @@ public:
     }
     void build();
 
-    void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex);
+    void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float deltatime);
     void render(CommandBuffers &commandBuffers);
 
     inline void setData(void *data) {

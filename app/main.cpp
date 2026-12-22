@@ -369,7 +369,7 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
         }
 
         // TODO: measure performance of rebuilding render graph every frame
-        renderer->preFrame(swapchain->images[imageIndex], frameIndex);
+        renderer->preFrame(swapchain->images[imageIndex], frameIndex, deltatime);
         renderer->render(frameCommandBuffers);
 
         // Submit command buffer

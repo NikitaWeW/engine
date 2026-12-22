@@ -2,8 +2,12 @@
 
 #pragma once
 #include "engine/core/ECS.hpp"
+#include "engine/scene/Scene.hpp"
 
 namespace egn::ui {
+
+// Component
+struct Element { };
 
 // Component
 // Controls various settings that affect the size and position of an element, as well as the sizes and positions
@@ -87,12 +91,12 @@ struct Layout {
 // Component
 // Controls various settings related to "floating" elements, which are elements that "float" above other elements, potentially overlapping their boundaries,
 // and not affecting the layout of sibling or parent elements.
-struct FloatingElementConfig {
+struct FloatingElement {
     // Controls where a floating element is offset relative to its parent element.
     // Note: see <img src="https://github.com/user-attachments/assets/b8c6dfaa-c1b1-41a4-be55-013473e4a6ce />
     // and <img src="https://github.com/user-attachments/assets/ebe75e0d-1904-46b0-982d-418f929d1516 /> for a visual explanation.
     struct AttachPoints {
-        enum class AttachPointType {
+        enum class Type {
             LeftTop,
             LeftCenter,
             LeftBottom,
@@ -104,8 +108,8 @@ struct FloatingElementConfig {
             RightBottom,
         };
 
-        AttachPointType element; // Controls the origin point on a floating element that attaches to its parent.
-        AttachPointType parent; // Controls the origin point on the parent element that the floating element attaches to.
+        Type element; // Controls the origin point on a floating element that attaches to its parent.
+        Type parent; // Controls the origin point on the parent element that the floating element attaches to.
     };
 
     // Controls how mouse pointer events like hover and click are captured or passed through to elements underneath a floating element.
@@ -156,12 +160,11 @@ struct FloatingElementConfig {
 
 // Component
 // Controls the axis on which an element switches to "scrolling", which clips the contents and allows scrolling in that direction.
-struct ClipElementConfig {
+struct ClipElement {
     bool horizontal; // Clip overflowing elements on the X axis.
     bool vertical; // Clip overflowing elements on the Y axis.
     glm::vec2 childOffset; // Offsets the x,y positions of all child elements. Used primarily for scrolling containers.
 };
-
 
 // Component
 // Controls the "radius", or corner rounding of elements, including rectangles, borders and images.
@@ -185,10 +188,12 @@ struct OverlayColor {
 
 // Component
 struct Image {
-    Entity image;
-
+    Entity image; // egn::Image
+    Rect2D area;
+    ImageAddressMode addressMode = ImageAddressMode::Repeat;
 };
 
+// TODO: text
 // TODO: transition
 
 }

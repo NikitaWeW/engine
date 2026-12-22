@@ -18,7 +18,7 @@ void egn::RenderGraphRenderer::build() {
     }
 }
 
-void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint) {
+void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint, float) {
     mRenderGraph.setResource("target", target);
     for(auto const &passName : mRenderGraph.getPassStack()) {
         auto const &pass = mRenderGraph.getPass(passName);

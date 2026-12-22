@@ -627,7 +627,7 @@ static void updateResourceAllocator(EngineRendererImpl &renderer, Registry &reg)
     }
 }
 
-egn::EngineRenderer::EngineRenderer(Registry &reg, vk::Device const &device) {
+egn::SceneRenderer::SceneRenderer(Registry &reg, vk::Device const &device) {
     mImpl = new EngineRendererImpl();
 
     mImpl->passData.mDevice = device;
@@ -664,23 +664,23 @@ egn::EngineRenderer::EngineRenderer(Registry &reg, vk::Device const &device) {
     setData(&mImpl->passData);
     mImpl->renderGraph = this;
 }
-egn::EngineRenderer::EngineRenderer(EngineRenderer &&o) {
+egn::SceneRenderer::SceneRenderer(SceneRenderer &&o) {
     operator=(std::move(o));
 }
-egn::EngineRenderer &egn::EngineRenderer::operator=(EngineRenderer &&o) {
+egn::SceneRenderer &egn::SceneRenderer::operator=(SceneRenderer &&o) {
     std::swap(mImpl, o.mImpl);
     mImpl->renderGraph = this;
     setData(&mImpl->passData);
     return *this;
 }
-egn::EngineRenderer::~EngineRenderer() {
+egn::SceneRenderer::~SceneRenderer() {
     if(mImpl) {
         vkDestroyCommandPool(mImpl->passData.device().device, mImpl->commandPool, nullptr);
         delete mImpl;
     }
 }
 
-void egn::EngineRenderer::setCamera(RestrictedEntity<Camera3D> camera) {
+void egn::SceneRenderer::setCamera(RestrictedEntity<Camera3D> camera) {
     mImpl->passData.mCamera = camera;
 }
 
@@ -751,9 +751,9 @@ static void resizeRenderGraph(rg::RenderGraph const &renderGraph, Entity target)
         e.try_emplace<ResourceDirty>();
     }
 }
-void egn::EngineRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frameIndex) {
+void egn::SceneRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float dt) {
     assert(getRenderGraph().valid() && "Forgot to build?");
-    RenderGraphRenderer::preFrame(target, frameIndex);
+    RenderGraphRenderer::preFrame(target, frameIndex, dt);
 
     auto &reg = *mImpl->passData.mReg;
 
@@ -777,6 +777,6 @@ void egn::EngineRenderer::preFrame(RestrictedEntity<vk::Image> target, uint fram
     }
 }
 // A BACKWARDS 360?!? No- NO, HOW IS THIS POSSIBLE!???
-void egn::EngineRenderer::render(CommandBuffers &commandBuffers) {
+void egn::SceneRenderer::render(CommandBuffers &commandBuffers) {
     RenderGraphRenderer::render(commandBuffers);
 }
