@@ -2,8 +2,9 @@
 #include "Camera.hpp"
 #include "ModelUtils.hpp"
 
-#include "engine/renderer/EngineRenderer.hpp"
+#include "engine/renderer/SceneRenderer.hpp"
 #include "engine/renderer/ResourceManager.hpp"
+#include "engine/renderer/UiRenderer.hpp"
 #include "engine/scene/Scene.hpp"
 
 #include <random>
@@ -43,6 +44,8 @@ void scene::TestScene::setupRenderer(egn::Registry &reg, egn::IRenderer **render
     mRenderer->setCamera(mCamera);
 
     addCustomGraphics();
+
+    egn::addUiPass(mRenderer->builder(), "main_image");
 
     mRenderer->build();
     assert(mRenderer->getRenderGraph().valid());

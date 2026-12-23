@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/core/ECS.hpp"
-#include "engine/renderer/EngineRenderer.hpp"
+#include "engine/renderer/SceneRenderer.hpp"
 #include "Camera.hpp"
 
 namespace scene {

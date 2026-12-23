@@ -116,6 +116,9 @@ bool RenderGraphResourceBuilder::addResource(std::string const &name, RenderGrap
     return true;
 }
 void RenderGraphResourceBuilder::addAliasResource(std::string const &name, std::string const &src) {
+    if(mResources.contains(name)) {
+        mResources.erase(name);
+    }
     mAliasResources[name] = src;
 }
 bool RenderGraphResourceBuilder::contains(std::string const &name) const {

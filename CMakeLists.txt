@@ -79,7 +79,7 @@ set(ENGINE_SOURCE
     "src/renderer/RenderGraph.cpp"
     "src/renderer/ResourceManager.cpp"
     "src/renderer/RenderGraphRenderer.cpp"
-    "src/renderer/EngineRenderer.cpp"
+    "src/renderer/SceneRenderer.cpp"
     "src/renderer/UiRenderer.cpp"
 
     "src/scene/ModelLoader.cpp"

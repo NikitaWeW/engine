@@ -108,6 +108,7 @@ public:
     bool addResource(std::string const &name, RenderGraphResourceCreateInfo info);
     /// @brief Tells the builder that the @p name resource is actually @p target.
     /// Can be called multiple times. The alias source will be overriden.
+    /// Can also override the physical render graph resources.
     void addAliasResource(std::string const &name, std::string const &target);
 
     bool contains(std::string const &name) const;

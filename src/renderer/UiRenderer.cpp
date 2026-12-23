@@ -1,5 +1,8 @@
 #include "engine/renderer/UiRenderer.hpp"
+#include "engine/renderer/RenderUtils.hpp"
+#include "engine/renderer/ResourceManager.hpp"
 #include "clay.h"
+#include "engine/renderer/SceneRenderer.hpp"
 #include "engine/scene/Scene.hpp"
 
 constexpr static Clay_ElementId getId(egn::Entity e) {
@@ -150,7 +153,7 @@ static Clay_ClipElementConfig getClip(egn::ui::ClipElement const &clip) {
 }
 
 struct ImageData {
-    std::unique_ptr<egn::Entity> dumb;
+    std::unique_ptr<egn::ui::Image> data;
 };
 static Clay_ElementDeclaration getElement(egn::Entity e) {
     Clay_ElementDeclaration res;
@@ -180,9 +183,9 @@ static Clay_ElementDeclaration getElement(egn::Entity e) {
         };
     }
     if(e.contains<egn::ui::Image>()) {
-        auto &data = e.try_emplace<ImageData>(std::make_unique<egn::Entity>()).dumb;
-        auto const &image = e.get<egn::ui::Image>().image;
-        if(!image.contains<egn::Image>()) {
+        auto &data = e.try_emplace<ImageData>(std::make_unique<egn::ui::Image>()).data;
+        auto const &image = e.get<egn::ui::Image>();
+        if(!image.image.contains<egn::Image>() || !image.image.contains<egn::vk::Image>()) {
             LOG_ERROR("Invalid egn::ui::Image!");
         }
         *data = image;
@@ -205,15 +208,6 @@ static void processElement(egn::Entity e) {
     Clay__CloseElement();
 }
 
-void egn::UiRenderer::setRoot(Entity e) {
-    mRoot = e;
-}
-void egn::UiRenderer::preFrame(RestrictedEntity<vk::Image> target, uint, float dt) {
-    assert(mRoot.valid());
-    mTarget = target;
-    mDeltatime = dt;
-}
-
 struct RectInstance {
     float x, y, w, h; // Draw where on screen
     float u, v; // Image region
@@ -222,18 +216,17 @@ struct RectInstance {
     float radiusBL, radiusBR; //
     float borderL, borderR; // Border widths
     float borderT, borderB; //
-    int32_t textureIndex;
-    float pad[3];
+    int32_t textureIndex = -1;
 };
-struct UiRendererRenderData {
+struct RenderData {
     std::vector<RectInstance> instances;
     egn::Entity target;
     egn::Entity quadPipeline;
-    egn::CommandBuffers *cb;
-    Clay_RenderCommandArray *ca;
 };
 
-static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
+static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &data, bool flush, egn::PassData const &passData) {
+    auto const &dimensions = data.target.get<egn::vk::Image>().createInfo.image.dimensions;
+
     Clay_BoundingBox boundingBox = (Clay_BoundingBox) {
         .x = roundf(cmd.boundingBox.x),
         .y = roundf(cmd.boundingBox.y),
@@ -262,23 +255,21 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
             dst.h = boundingBox.height;
 
             if(isImage) {
-                auto const &image = static_cast<egn::Entity *>(cmd.renderData.image.imageData)->get<egn::vk::Image>();
-                dst.u0 = 0;
-                dst.u1 = 0;
-                dst.v0 = image.createInfo.image.dimensions.width;
-                dst.v1 = image.createInfo.image.dimensions.height;
-                dst.texToUse = (float) imgConf.textureToUse;
+                auto const &imageInfo = static_cast<egn::ui::Image *>(cmd.renderData.image.imageData);
+                auto index = imageInfo->image.get<egn::ResourceAllocator::ImageIndex>().index;
+                auto const &image = imageInfo->image.get<egn::vk::Image>();
+                dst.u = image.createInfo.image.dimensions.width;
+                dst.v = image.createInfo.image.dimensions.height;
+                dst.textureIndex = index;
             } else {
-                dst.u0 = dst.v0 = 0.0f;
-                dst.u1 = dst.v1 = 1.0f;
                 dst.textureIndex = -1; // This means no image, use albedo color
             }
 
             // colour
-            dst.r = rf;
-            dst.g = gf;
-            dst.b = bf;
-            dst.a = af;
+            dst.r = c.r;
+            dst.g = c.g;
+            dst.b = c.b;
+            dst.a = c.a;
 
             // corner radii
             Clay_CornerRadius r = config.cornerRadius;
@@ -292,7 +283,6 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
             dst.borderB = 0.0f;
             dst.borderL = 0.0f;
 
-            quads.count++;
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
@@ -304,7 +294,7 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_BORDER: {
-            Clay_BorderRenderData *br = &cmd.renderData.border;
+            Clay_BorderRenderData const &br = cmd.renderData.border;
 
             float rf = br.color.r / 255.0f;
             float gf = br.color.g / 255.0f;
@@ -321,8 +311,7 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
             float left = br.width.left;
             float right = br.width.right;
 
-            int idx = quads.count;
-            RectInstance *dst = &quads.instData[idx];
+            RectInstance &dst = data.instances.emplace_back();
 
             dst.x = x - left;
             dst.y = y - top;
@@ -336,7 +325,7 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
 
             // Clay borders are inset, but adding support to outset borders
             // Is as easy as this + some minor changes in shader too
-            bool CLAY_BORDERS_ARE_INSET = true;
+            constexpr bool CLAY_BORDERS_ARE_INSET = true;
             if(CLAY_BORDERS_ARE_INSET) {
                 // Normal behaviour
                 dst.x = x;
@@ -344,17 +333,12 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
                 dst.w = w;
                 dst.h = h;
             } else {
-                // Hypotethical behaviour, if the borders were outside
+                // Hypothetical behaviour, if the borders were outside
                 dst.x = x - left;
                 dst.y = y - top;
                 dst.w = w + left + right;
                 dst.h = h + top + bottom;
             }
-
-            dst.u0 = 0.0f;
-            dst.v0 = 0.0f;
-            dst.u1 = 1.0f;
-            dst.v1 = 1.0f;
 
             dst.r = rf;
             dst.g = gf;
@@ -366,9 +350,8 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
             dst.radiusBR = br.cornerRadius.bottomRight;
             dst.radiusBL = br.cornerRadius.bottomLeft;
 
-            dst.texToUse = -1.0f;
+            dst.textureIndex = -1;
 
-            quads.count++;
             break;
         }
 
@@ -383,120 +366,148 @@ static void draw(Clay_RenderCommand const &cmd, UiRendererRenderData &data) {
     }
 
     // Flush draw calls if scissors about to change in this iteration
-    if(i == cmds.length - 1 || scissorChanged) {
+    if(flush || scissorChanged) {
         scissorChanged = false;
-        // Render Recatangles and Images
-        if(quads.count > 0) {
-            glUseProgram(renderer.quadShaderId);
+        // Render Rectangles and Images
+        if(data.instances.size() > 0) {
+            auto const &pipeline = data.quadPipeline.get<egn::vk::Pipeline>();
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
+            egn::vk::bindDescriptorSet(cb, pipeline, 0);
 
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, renderer.imageTextures[0]);
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, renderer.imageTextures[1]);
-            glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, renderer.imageTextures[2]);
-            glActiveTexture(GL_TEXTURE3);
-            glBindTexture(GL_TEXTURE_2D, renderer.imageTextures[3]);
+            struct PushConstants {
+                VkDeviceAddress instances;
+            } pushConstants;
+            pushConstants.instances = egn::pushUniform(*passData.uniformBuffer, data.instances, 0, 16);
 
-            // set uniforms
-            GLint locScreen = glGetUniformLocation(renderer.quadShaderId, "uScreen");
-            glUniform2f(locScreen, (float) renderer.screenWidth, (float) renderer.screenHeight);
+            vkCmdPushConstants(cb,
+                pipeline.layout.layout,
+                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                0,
+                sizeof(pushConstants),
+                &pushConstants);
 
-            glBindVertexArray(renderer.quadVAO);
-
-            // upload all instances at once
-            glBindBuffer(GL_ARRAY_BUFFER, renderer.quadInstanceVBO);
-
-            // rectangles are solid colour — disable atlas use
-            glBufferSubData(GL_ARRAY_BUFFER, 0, quads.count * sizeof(RectInstance), quads.instData);
-
-            // draw unit quad (4 verts) instanced
-            glDrawArraysInstanced(GL_TRIANGLE_FAN, 0, 4, quads.count);
-            renderer.totalDrawCallsToOpenGl += 1;
-
-            glBindVertexArray(0);
-            glUseProgram(0);
+            vkCmdDrawIndexed(cb, 3, data.instances.size(), 0, 0, 0);
         }
-        // Clrear instance arrays, as they were flushed to their render calls
-        quads.count = 0;
+
+        // Clear instance arrays, as they were flushed to their render calls
+        data.instances.clear();
 
         // Text rendering
-        if(renderer.glyphVtxArray.count > 0) {
-            glUseProgram(renderer.textShader);
+        // if(renderer.glyphVtxArray.count > 0) {
+        // glUseProgram(renderer.textShader);
 
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[0]);
+        // glActiveTexture(GL_TEXTURE0);
+        // glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[0]);
 
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[1]);
+        // glActiveTexture(GL_TEXTURE1);
+        // glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[1]);
 
-            glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[2]);
+        // glActiveTexture(GL_TEXTURE2);
+        // glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[2]);
 
-            glActiveTexture(GL_TEXTURE3);
-            glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[3]);
+        // glActiveTexture(GL_TEXTURE3);
+        // glBindTexture(GL_TEXTURE_2D, renderer.fontTextures[3]);
 
-            GLint uScreenLoc = glGetUniformLocation(renderer.textShader, "uScreen");
-            glUniform2f(uScreenLoc, renderer.screenWidth, renderer.screenHeight);
+        // GLint uScreenLoc = glGetUniformLocation(renderer.textShader, "uScreen");
+        // glUniform2f(uScreenLoc, renderer.screenWidth, renderer.screenHeight);
 
-            glBindVertexArray(renderer.textVAO);
-            glBindBuffer(GL_ARRAY_BUFFER, renderer.textVBO);
+        // glBindVertexArray(renderer.textVAO);
+        // glBindBuffer(GL_ARRAY_BUFFER, renderer.textVBO);
 
-            glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(struct GlyphVtx) * 6 * gVerts.count, renderer.glyphVtxArray.instData);
+        // glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(struct GlyphVtx) * 6 * gVerts.count, renderer.glyphVtxArray.instData);
 
-            glDrawArrays(GL_TRIANGLES, 0, renderer.glyphVtxArray.count * 6);
-            renderer.totalDrawCallsToOpenGl += 1;
+        // glDrawArrays(GL_TRIANGLES, 0, renderer.glyphVtxArray.count * 6);
 
-            glBindVertexArray(0);
-            glBindTexture(GL_TEXTURE_2D, 0);
-        }
-        renderer.glyphVtxArray.count = 0;
+        // glBindVertexArray(0);
+        // glBindTexture(GL_TEXTURE_2D, 0);
+        // }
+        // renderer.glyphVtxArray.count = 0;
 
         if(cmd.commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
-            Clay_BoundingBox bb = cmd.boundingBox;
-            GLint x = (GLint) bb.x;
-            GLint y = (GLint) (renderer.screenHeight - (bb.y + bb.height));
-            GLsizei w = (GLsizei) bb.width;
-            GLsizei h = (GLsizei) bb.height;
-
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(x, y, w, h);
+            VkRect2D scissor;
+            scissor.offset.x = cmd.boundingBox.x;
+            scissor.offset.y = cmd.boundingBox.y;
+            scissor.extent.width = cmd.boundingBox.width;
+            scissor.extent.height = cmd.boundingBox.height;
+            // (dimensions.height - (cmd.boundingBox.y + cmd.boundingBox.height));
+            vkCmdSetScissor(cb, 0, 1, &scissor);
         } else {
-            glDisable(GL_SCISSOR_TEST);
+            VkRect2D scissor{
+                .offset = { 0, 0 },
+                .extent{ dimensions.width, dimensions.height },
+            };
+            vkCmdSetScissor(cb, 0, 1, &scissor);
         }
     }
 }
-static void draw(UiRendererRenderData &data) {
-    data.instances.clear();
-    for(int i = 0; i < data.ca->length; i++) {
-        Clay_RenderCommand const &cmd = data.ca->internalArray[i];
-        draw(cmd, data);
+static void draw(VkCommandBuffer cb, Clay_RenderCommandArray const &ca, RenderData &data, egn::PassData const &passData) {
+    assert(data.instances.empty());
+    auto const &dimensions = data.target.get<egn::vk::Image>().createInfo.image.dimensions;
+    VkViewport vp{
+        .x = 0.0f,
+        .y = 0.0f,
+        .width = static_cast<float>(dimensions.width),
+        .height = static_cast<float>(dimensions.height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    vkCmdSetViewport(cb, 0, 1, &vp);
+    for(int i = 0; i < ca.length; i++) {
+        Clay_RenderCommand const &cmd = ca.internalArray[i];
+        draw(cb, cmd, data, i == ca.length - 1, passData);
     }
 }
 
-egn::UiRenderer::UiRenderer(egn::vk::Device const &device) {
-    mRenderData = new UiRendererRenderData;
-}
-egn::UiRenderer::~UiRenderer() {
-    if(mRenderData) {
-        delete mRenderData;
-    }
-}
+void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std::string const &name) {
+    builder.addPass(rg::makePass<RenderData>(
+        name,
+        VK_QUEUE_GRAPHICS_BIT,
+        [&](rg::RenderPassBuilder &builder, void *) {
+            auto target = builder->getAliasResources().contains(dst) ? builder->getAliasResources().at(dst) : dst;
+            builder->addAliasResource("ui_target", target);
+            builder.addResourceWrite({ "ui_target", COLOR_ATTACHMENT_TRAITS });
+            builder->addAliasResource(dst, "ui_target");
+        },
+        [&](RenderData &passData, rg::RenderGraph const &result, void *pRenderer) {
+            PassData &renderer = *static_cast<PassData *>(pRenderer);
+            passData.target = result.getResource("ui_target");
+            if(!passData.quadPipeline.valid()) {
+                passData.quadPipeline = makePipeline(*renderer.registry, renderer.device->device, "ui/rect.glsl", {
+                    .dynamicState = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR},
+                    .input = {
+                    },
+                    .attachments = {
+                        .color = {passData.target.get<vk::Image>().createInfo.image.format},
+                    },
+                    .depthStencil = {
+                    },
+                    .rasterization = {
+                    },
+                    .blending = {
+                        .attachments = { ALPHA_BLENDING },
+                    }
+                }, { .unsizedDescriptors = { { 0, 0 } } });
+            }
+            assert(passData.quadPipeline.valid());
+            passData.instances.reserve(4098);
+        },
+        [&](RenderData &passData, VkCommandBuffer cb, void *pRenderer) {
+            PassData &renderer = *static_cast<PassData *>(pRenderer);
+            auto const &dimensions = passData.target.get<vk::Image>().createInfo.image.dimensions;
+            Clay_SetLayoutDimensions(Clay_Dimensions{ static_cast<float>(dimensions.width), static_cast<float>(dimensions.height) });
+            // TODO: input
+            // Clay_SetPointerState(Clay_Vector2{ mousePositionX, mousePositionY }, isMouseDown);
+            // Clay_UpdateScrollContainers(true, (Clay_Vector2) { mouseWheelX, mouseWheelY }, deltaTime);
 
-void egn::UiRenderer::render(CommandBuffers &commandBuffers) {
-    auto const &dimensions = mTarget.get<vk::Image>().createInfo.image.dimensions;
-    Clay_SetLayoutDimensions(Clay_Dimensions{ static_cast<float>(dimensions.width), static_cast<float>(dimensions.height) });
-    // TODO: input
-    // Clay_SetPointerState(Clay_Vector2{ mousePositionX, mousePositionY }, isMouseDown);
-    // Clay_UpdateScrollContainers(true, (Clay_Vector2) { mouseWheelX, mouseWheelY }, deltaTime);
-    Clay_BeginLayout();
+            Clay_BeginLayout();
 
-    processElement(mTarget);
-
-    Clay_RenderCommandArray renderCommands = Clay_EndLayout(mDeltatime);
-    mRenderData->ca = &renderCommands;
-    mRenderData->cb = &commandBuffers;
-    mRenderData->target = mTarget;
-    mRenderData->instances.reserve(4096);
-    draw(*mDrawData);
+            auto targets = renderer.registry->view<UiTarget>();
+            if(!targets.empty()) {
+                processElement(passData.target);
+                Clay_RenderCommandArray ca = Clay_EndLayout(renderer.deltatime);
+    
+                draw(cb, ca, passData, renderer);
+            }
+        }
+    ));
 }

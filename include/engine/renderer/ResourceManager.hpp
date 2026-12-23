@@ -46,29 +46,35 @@ struct VulkanModel {
     std::vector<Mesh> meshes;
 };
 
+struct ImageDescriptorWrite;
+
 class ResourceAllocator {
 private:
     vk::AllocationCreateInfo mAllocInfo;
     VkCommandBuffer mCommandBuffer = nullptr;
-    VkFence mFence = nullptr;
-    VkQueue mQueue = nullptr;
-    std::vector<Entity> mProcessedImages;
-    uint mProcessedCount = 0;
+    Entity mProcessedImages;
 public:
     /// @brief The index in the images array.
     /// Every processed image has this component.
     struct ImageIndex {
         uint32_t index = 0;
+        Entity parent;
     };
-    ResourceAllocator() = default;
-    ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, VkCommandPool commandPool, VkQueue queue);
-    ResourceAllocator(ResourceAllocator &&o);
-    ResourceAllocator &operator=(ResourceAllocator &&o);
-    ResourceAllocator(ResourceAllocator const &) = delete;
-    ResourceAllocator &operator=(ResourceAllocator const &) = delete;
-    ~ResourceAllocator();
-    inline std::vector<Entity> getProcessedImages() const {
+    struct ProcessedImages {
+        std::vector<Entity> images;
+        std::unordered_map<Entity, uint32_t> indices;
+        std::vector<ImageDescriptorWrite> imageInfos; // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+        uint32_t processedCount = 0; // That actually were submitted.
+    };
+    inline Entity getProcessedImages() const {
         return mProcessedImages;
+    }
+
+    inline void setAllocInfo(vk::AllocationCreateInfo const &allocInfo) {
+        mAllocInfo = allocInfo;
+    }
+    inline void setCommandBuffer(VkCommandBuffer cb) {
+        mCommandBuffer = cb;
     }
 
     /// Adds a vk::Image component.
@@ -76,9 +82,6 @@ public:
     uint32_t processImage(Entity eImage);
     /// Adds a vk::Buffer component.
     void processModel(Entity eModel);
-    void begin();
-    /// @returns True if new resources were processed.
-    bool end();
 };
 
 struct ResourceDirty { 

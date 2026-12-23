@@ -1,16 +1,13 @@
 #include <bits/stdc++.h>
-#include <signal.h>
 
 #include "engine/renderer/ResourceManager.hpp"
 #include "engine/scene/Scene.hpp"
 #include "engine/core/ECS.hpp"
 #include "cpptrace/from_current.hpp"
-#include "engine/scene/Loaders.hpp"
 #include "engine/core/vk.hpp"
 
 #include "engine/io/Logging.hpp"
 #include "engine/renderer/Renderdoc.hpp"
-#include "engine/renderer/RenderGraphRenderer.hpp"
 #include "engine/core/RenderGraph.hpp"
 #include "engine/scene/Scene.hpp"
 
@@ -44,7 +41,7 @@ public:
         }
 
         uint32_t glfwExtensionCount = 0;
-        const char **glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+        char const **glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
         egn::vk::InstanceCreateInfo instanceCI{
             .appName = "levulkan",
             .version = VK_API_VERSION_1_3,
@@ -171,7 +168,7 @@ static void makeWindowSwapchain(egn::RestrictedEntity<egn::Window> &window, VkDe
     swapchain.name("swapchain_" + std::string(window.name()));
     window->swapchain = swapchain;
 }
-static VkCommandPool createCommandPool(uint32_t index, VkDevice device) {
+static VkCommandPool makeCommandPool(uint32_t index, VkDevice device) {
     VkCommandPoolCreateInfo commandPoolCI{ .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
         .queueFamilyIndex = index };
@@ -220,7 +217,7 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
     swapchain.emplace<egn::vk::Instance>(vulkanInitializer.Instance());
     swapchain.emplace<egn::vk::Device>(vulkanInitializer.Device());
 
-    VkCommandPool commandPool = createCommandPool(queueFamilies.indices.at(VK_QUEUE_GRAPHICS_BIT), device);
+    VkCommandPool commandPool = makeCommandPool(queueFamilies.indices.at(VK_QUEUE_GRAPHICS_BIT), device);
 
     VkPhysicalDeviceProperties2 properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
     vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
@@ -295,6 +292,9 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
         }
     }
 
+    egn::ResourceAllocator resourceAllocator;
+    resourceAllocator.setAllocInfo(ALLOCATION_INFO);
+
     LOG_INFO("Starting rendering.");
 
     bool shouldResize = false;
@@ -366,6 +366,14 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
         };
         for(auto const &[queue, cb] : frameCommandBuffers.commandBuffers) {
             vkBeginCommandBuffer(cb, &beginInfo);
+        }
+
+        resourceAllocator.setCommandBuffer(frameCommandBuffers.getCommandBuffer(frameCommandBuffers.getQueue(VK_QUEUE_GRAPHICS_BIT)));
+        for(auto e : sReg.view<egn::Image>(egn::exclude<egn::vk::Image>())) {
+            resourceAllocator.processImage(e);
+        }
+        for(auto e : sReg.view<egn::Model>(egn::exclude<egn::VulkanModel>())) {
+            resourceAllocator.processModel(e);
         }
 
         // TODO: measure performance of rebuilding render graph every frame

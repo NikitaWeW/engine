@@ -86,7 +86,7 @@ struct Texture {
     unsigned mipLevels = 1;
     bool linearSampling = false;
     unsigned numMipLevels = 1;
-    ImageAddressMode addressMode = ImageAddressMode::Repeat
+    ImageAddressMode addressMode = ImageAddressMode::Repeat;
 };
 
 struct Material {
