@@ -36,6 +36,7 @@ struct egn::EngineRendererImpl {
     glm::uvec2 lastTargetDimensions{ 0 };
     vk::Device device;
     vk::RingBuffer uniformBuffer;
+    DescriptorManager descManager;
     uint32_t lastImageCount = 0;
     Entity images;
 
@@ -117,7 +118,7 @@ static void setupGBufferPass(egn::rg::RenderPassBuilder &builder, void *pRendere
     builder->addAliasResource("gbuffer_pbr", "gbuffer_render_pbr");
     builder->addAliasResource("gbuffer_depth", "gbuffer_render_depth");
 }
-static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph const &res, void *pRenderer) {
+static void compileGBufferPass(egn::rg::RenderGraph const &res, gbuffer_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
     if(!passData.pipeline.valid()) {
         passData.pipeline = makePipeline(*renderer.registry, renderer.device->device, "deferred/gbuffer.glsl", {
@@ -128,10 +129,10 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
                     {1, sizeof(egn::Mesh::Geometry::Attributes), VK_VERTEX_INPUT_RATE_VERTEX},
                 },
                 .attributes = {
-                    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, // pos
-                    {1, 1, VK_FORMAT_R32G32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, uv)},
-                    {2, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, normal)},
-                    {3, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, tangent)},
+                    {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0}, // pos
+                    {1, 1, VK_FORMAT_R32G32_SFLOAT,       offsetof(egn::Mesh::Geometry::Attributes, uv)},
+                    {2, 1, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, normal)},
+                    {3, 1, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, tangent)},
                     {4, 1, VK_FORMAT_R32G32B32A32_SINT,   offsetof(egn::Mesh::Geometry::Attributes, boneIDs)},
                     {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, weights)},
                 },
@@ -152,7 +153,11 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .blending = {
                 .attachments = { ALPHA_BLENDING },
             }
-        }, { .unsizedDescriptors = { { 0, 0 } } });
+        }, { 
+            .unsizedDescriptors = { { 0, 0 } }, 
+            .descriptorBindingFlags = {{{0, 0}, VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT}}, 
+            .descriptorSetFlags = {{0, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT}},
+        });
     }
 
     if(ENABLE_BONE_DEBUG && !passData.debugBonePipeline.valid()) {
@@ -190,7 +195,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
     }
 
     assert(passData.pipeline.valid());
-    
+
     if(renderer.images) {
         renderer.descManager->emplace({
             .dstPipeline = passData.pipeline,
@@ -199,6 +204,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .dstFrame = 0,
             .imageInfo = renderer.images.get<ResourceAllocator::ProcessedImages>().imageInfos,
         });
+        LOG_VAR(renderer.images.get<ResourceAllocator::ProcessedImages>().images.size());
     }
 
     passData.albedo = res.getResource("gbuffer_render_albedo");
@@ -207,7 +213,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
     passData.pbr = res.getResource("gbuffer_render_pbr");
     passData.depth = res.getResource("gbuffer_render_depth");
 }
-static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRenderer) {
+static void runGBufferPass(VkCommandBuffer cb, gbuffer_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
 
     auto const &albedo = passData.albedo.get<vk::Image>();
@@ -409,7 +415,7 @@ static void setupLightingPass(egn::rg::RenderPassBuilder &builder, void *) {
 
     builder->addAliasResource("main_image", "lighting_out");
 }
-static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const &res, void *pRenderer) {
+static void compileLightingPass(egn::rg::RenderGraph const &res, lighting_data &data, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
 
     if(!data.pipeline.valid()) {
@@ -471,7 +477,7 @@ static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const 
 
     data.output = res.getResource("lighting_out");
 }
-static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *pRenderer) {
+static void runLightingPass(VkCommandBuffer cb, lighting_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
     auto const &pipeline = passData.pipeline.get<vk::Pipeline>();
 
@@ -535,11 +541,11 @@ static void setupBlitPass(egn::rg::RenderPassBuilder &builder, void *) {
     builder.addResourceRead({ "main_image", TRANSFER_SRC_TRAITS });
     builder.addResourceWrite({ "target", TRANSFER_DST_TRAITS });
 }
-static void compileBlitPass(swapchain_blit_data &passData, egn::rg::RenderGraph const &res, void *) {
+static void compileBlitPass(egn::rg::RenderGraph const &res, swapchain_blit_data &passData, void *) {
     passData.target = res.getResource("target");
     passData.src = res.getResource("main_image");
 }
-static void runBlitPass(swapchain_blit_data &passData, VkCommandBuffer cb, void *) {
+static void runBlitPass(VkCommandBuffer cb, swapchain_blit_data &passData, void *) {
     assert(passData.target);
     auto const &src = passData.src.get<vk::Image>();
     auto const &dst = passData.target.get<vk::Image>();
@@ -604,6 +610,9 @@ egn::SceneRenderer::SceneRenderer(Registry &reg, vk::Device const &device) {
     // clang-format on
     mImpl->passData.uniformBuffer = &mImpl->uniformBuffer;
 
+    mImpl->descManager = DescriptorManager();
+    mImpl->passData.descManager = &mImpl->descManager;
+
     assert(reg.view<ResourceAllocator::ProcessedImages>().smallSize() == 1);
     mImpl->images = *reg.view<ResourceAllocator::ProcessedImages>().begin();
     mImpl->passData.depthFormat = getDepthFormat(device.physicalDevice);
@@ -639,6 +648,7 @@ void egn::SceneRenderer::setCamera(RestrictedEntity<Camera3D> camera) {
 }
 
 static void resizeRenderGraph(rg::RenderGraph const &renderGraph, Entity target) {
+    ZoneScoped;
     std::unordered_set<Entity> toResize;
     for(auto const &passName : renderGraph.getPassStack()) {
         auto pass = renderGraph.getPass(passName);
@@ -706,7 +716,10 @@ static void resizeRenderGraph(rg::RenderGraph const &renderGraph, Entity target)
     }
 }
 void egn::SceneRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float dt) {
+    ZoneScoped;
     assert(getRenderGraph().valid() && "Forgot to build?");
+    mImpl->passData.images = mImpl->images.get<ResourceAllocator::ProcessedImages>().images.size() == mImpl->lastImageCount ? INVALID_ENTITY :
+                                                                                                                              mImpl->images;
     RenderGraphRenderer::preFrame(target, frameIndex, dt);
 
     auto &reg = *mImpl->passData.registry;
@@ -724,15 +737,10 @@ void egn::SceneRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frame
 
     // Only one frame in descriptor sets (currently).
     mImpl->passData.descManager->update(0 /* frameIndex */);
-
-    // Clean up dirty resources that don't have any descriptors.
-    for(auto e : reg.view<ResourceDirty>(exclude<rg::ResourceUsage>())) {
-        e.erase<ResourceDirty>();
-    }
 }
 // A BACKWARDS 360?!? No- NO, HOW IS THIS POSSIBLE!???
 void egn::SceneRenderer::render(CommandBuffers &commandBuffers) {
-    mImpl->passData.images = mImpl->images.size() == mImpl->lastImageCount ? INVALID_ENTITY : mImpl->images;
+    ZoneScoped;
     RenderGraphRenderer::render(commandBuffers);
-    mImpl->lastImageCount = mImpl->images.get<ResourceAllocator::ProcessedImages>().processedCount;
+    mImpl->lastImageCount = mImpl->images.get<ResourceAllocator::ProcessedImages>().images.size();
 }

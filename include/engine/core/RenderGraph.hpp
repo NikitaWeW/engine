@@ -7,9 +7,14 @@ namespace egn::rg {
 
 class RenderPassBuilder;
 class RenderGraph;
+
 using RenderPassSetupCallback_t = void(RenderPassBuilder &builder, void *userData);
-template <typename T> using RenderPassPostCompileCallback_t = void(T &passData, RenderGraph const &result, void *userData);
-template <typename T> using RenderPassRenderCallback_t = void(T &passData, VkCommandBuffer commandBuffer, void *userData);
+
+template <typename T> using RenderPassPostCompileCallbackData_t = void(RenderGraph const &result, T &passData, void *userData);
+template <typename T> using RenderPassRenderCallbackData_t = void(VkCommandBuffer commandBuffer, T &passData, void *userData);
+
+using RenderPassPostCompileCallback_t = void(RenderGraph const &result, void *userData);
+using RenderPassRenderCallback_t = void(VkCommandBuffer commandBuffer, void *userData);
 
 struct ResourceTraits {
     struct {
@@ -169,16 +174,16 @@ template <typename T> class RenderPassStorage : public IRenderPassStorage {
 private:
     T mData;
     std::function<RenderPassSetupCallback_t> mSetupCallback;
-    std::function<RenderPassPostCompileCallback_t<T>> mPostCompileCallback;
-    std::function<RenderPassRenderCallback_t<T>> mRenderCallback;
+    std::function<RenderPassPostCompileCallbackData_t<T>> mPostCompileCallback;
+    std::function<RenderPassRenderCallbackData_t<T>> mRenderCallback;
 public:
     RenderPassStorage() = default;
     // clang-format off
     template<typename... Args>
     inline explicit RenderPassStorage(
         std::function<RenderPassSetupCallback_t>          setupCallback,
-        std::function<RenderPassPostCompileCallback_t<T>> postCompileCallback,
-        std::function<RenderPassRenderCallback_t<T>>      renderCallback,
+        std::function<RenderPassPostCompileCallbackData_t<T>> postCompileCallback,
+        std::function<RenderPassRenderCallbackData_t<T>>      renderCallback,
         Args...                                           args
     ):  mData(std::forward<Args>(args)...),
         mSetupCallback(setupCallback),
@@ -190,10 +195,10 @@ public:
         mSetupCallback(builder, data);
     }
     inline void postCompile(RenderGraph const &res, void *data) override {
-        mPostCompileCallback(mData, res, data);
+        mPostCompileCallback(res, mData, data);
     }
     inline void render(VkCommandBuffer cb, void *data) override {
-        mRenderCallback(mData, cb, data);
+        mRenderCallback(cb, mData, data);
     }
     inline IRenderPassStorage *clone() override {
         return new RenderPassStorage<T>(*this);
@@ -206,6 +211,45 @@ public:
     }
     inline size_t dataSize() override {
         return sizeof(T);
+    }
+};
+template <> class RenderPassStorage<void> : public IRenderPassStorage {
+private:
+    std::function<RenderPassSetupCallback_t> mSetupCallback;
+    std::function<RenderPassPostCompileCallback_t> mPostCompileCallback;
+    std::function<RenderPassRenderCallback_t> mRenderCallback;
+public:
+    RenderPassStorage() = default;
+    // clang-format off
+    inline explicit RenderPassStorage(
+        std::function<RenderPassSetupCallback_t>       setupCallback,
+        std::function<RenderPassPostCompileCallback_t> postCompileCallback,
+        std::function<RenderPassRenderCallback_t>      renderCallback
+    ): mSetupCallback(setupCallback),
+       mPostCompileCallback(postCompileCallback),
+       mRenderCallback(renderCallback) {}
+    // clang-format on
+
+    inline void setup(RenderPassBuilder &builder, void *data) override {
+        mSetupCallback(builder, data);
+    }
+    inline void postCompile(RenderGraph const &res, void *data) override {
+        mPostCompileCallback(res, data);
+    }
+    inline void render(VkCommandBuffer cb, void *data) override {
+        mRenderCallback(cb, data);
+    }
+    inline IRenderPassStorage *clone() override {
+        return new RenderPassStorage(*this);
+    }
+    inline void const *data() const override {
+        return nullptr;
+    }
+    inline void *data() override {
+        return nullptr;
+    }
+    inline size_t dataSize() override {
+        return 0;
     }
 };
 
@@ -222,7 +266,7 @@ struct Barrier {
         auto operator<=>(Scope const &) const = default;
     };
     struct Subrange {
-        VkImageSubresourceRange imageSubresourceRange = {};
+        VkImageSubresourceRange imageSubresourceRange = { };
         VkDeviceSize bufferOffset = 0;
         VkDeviceSize bufferSize = 0;
     };
@@ -232,7 +276,7 @@ struct Barrier {
     Scope dst;
     Subrange subrange;
 
-    inline  VkImageMemoryBarrier2 getImageBarrier(RestrictedEntity<vk::Image> eResource) const {
+    inline VkImageMemoryBarrier2 getImageBarrier(RestrictedEntity<vk::Image> eResource) const {
         auto const &image = eResource.get<vk::Image>();
         return {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
@@ -357,7 +401,7 @@ struct PhysicalResourceInfo {
     uint32_t index = 0;
     Entity resource;
     // Without the aliases, sorted chronologically
-    std::vector<std::string> used; 
+    std::vector<std::string> used;
 };
 
 /// @brief Executable render graph.
@@ -387,10 +431,10 @@ public:
 
     /// @brief Returns all resources used by this render graph (not aliases).
     std::unordered_map<std::string, RenderGraphResourceInfo> const &getResources() const;
-    
+
     /// @brief Returns all alias resources used by this render graph.
     std::unordered_map<std::string, AliasResourceInfo> const &getAliasResources() const;
-    
+
     /// @brief Returns all physical resources.
     std::unordered_map<uint32_t, PhysicalResourceInfo> const &getPhysicalResources() const;
 
@@ -407,8 +451,8 @@ public:
             id = getResources().at(getAliasResources().at(name).realTarget).physicalResourceId;
         } else if(getResources().contains(name)) {
             id = getResources().at(name).physicalResourceId;
-        } 
-        
+        }
+
         return id ? getPhysicalResources().at(id).resource : INVALID_ENTITY;
     }
 };
@@ -435,14 +479,27 @@ inline RenderGraphBuilder::Pass makePass(
     std::string const &name, 
     VkQueueFlagBits queue, 
     std::function<RenderPassSetupCallback_t> setup,
-    std::function<RenderPassPostCompileCallback_t<Data_t>> post, 
-    std::function<RenderPassRenderCallback_t<Data_t>> render,
+    std::function<RenderPassPostCompileCallbackData_t<Data_t>> post, 
+    std::function<RenderPassRenderCallbackData_t<Data_t>> render,
     Args... args
 ) {
     return RenderGraphBuilder::Pass{ 
         .name = std::string(name),
         .queue = queue,
         .storage = std::unique_ptr<IRenderPassStorage>(new RenderPassStorage<Data_t>(setup, post, render, std::forward<Args>(args)...)), 
+    };
+}
+inline RenderGraphBuilder::Pass makePass(
+    std::string const &name, 
+    VkQueueFlagBits queue, 
+    std::function<RenderPassSetupCallback_t> setup,
+    std::function<RenderPassPostCompileCallback_t> post, 
+    std::function<RenderPassRenderCallback_t> render
+) {
+    return RenderGraphBuilder::Pass{ 
+        .name = std::string(name),
+        .queue = queue,
+        .storage = std::unique_ptr<IRenderPassStorage>(new RenderPassStorage<void>(setup, post, render)), 
     };
 }
 // clang-format on

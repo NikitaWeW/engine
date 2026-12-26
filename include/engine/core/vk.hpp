@@ -489,6 +489,17 @@ struct RaytracingPipelineCreateInfo {
     VkPipelineCreateFlags flags = 0;
 };
 
+struct Reflection {
+    std::unordered_map<std::string, DescriptorBinding> descriptorNames;
+    std::vector<VkPipelineShaderStageCreateInfo> stages;
+    std::map<uint32_t, egn::SparseSet<VkDescriptorSetLayoutBinding>> descSets;
+    std::map<uint32_t, egn::SparseSet<VkDescriptorBindingFlags>> descFlags;
+    std::map<DescriptorBinding, SpvReflectDescriptorBinding> descBindings;
+    std::map<std::pair<uint32_t, uint32_t>, VkPushConstantRange> pushConstants;
+    std::unordered_map<uint32_t, VkFormat> input;
+    std::unordered_map<uint32_t, VkFormat> output;
+};
+
 /// @brief The vulkan pipeline.
 // TODO: Reflection interface (query stuff idk man)
 struct Pipeline {
@@ -496,6 +507,7 @@ struct Pipeline {
     struct Layout {
         VkPipelineLayout layout;
         SparseSet<VkDescriptorSetLayout> descLayouts;
+        uint maxUnsizedDescSize = 1024;
     };
 
     struct DescriptorSet {
@@ -504,6 +516,7 @@ struct Pipeline {
     struct DescriptorSets {
         std::vector<SparseSet<DescriptorSet>> sets;
         VkDescriptorPool pool;
+        uint32_t _allocatedDescSize = 0;
     };
 
     Type type = Type::Invalid;
@@ -519,13 +532,14 @@ struct Pipeline {
     VkPipeline pipeline;
     Layout layout;
     DescriptorSets descriptorSets;
-    void *_reflection = nullptr; // Internal
+    Reflection reflection;
 
     VkDevice device;
 };
 struct DescriptorAllocationInfo {
     uint numFrames = 1;
     uint unsizedDescSize = 512;
+    VkDescriptorPoolCreateFlags poolFlags = 0;
 };
 struct DescriptorWrite {
     uint32_t dstSet = 0;
@@ -541,6 +555,17 @@ struct DescriptorWrite {
         return std::max(imageInfo.size(), std::max(bufferInfo.size(), texelBufferView.size()));
     }
 };
+struct DescriptorCopy {
+    uint32_t srcSet = 0;
+    uint32_t srcBinding = 0;
+    uint32_t srcArrayElement = 0;
+
+    uint32_t dstSet = 0;
+    uint32_t dstBinding = 0;
+    uint32_t dstArrayElement = 0;
+
+    uint32_t descriptorCount = 0;
+};
 
 /// @brief Make a pipeline based on the shader reflection and other stuff.
 Pipeline makePipeline(Shader const &shader, PipelineLayoutCreateInfo layout, GraphicsPipelineCreateInfo const &ci);
@@ -550,7 +575,7 @@ Pipeline makePipeline(Shader const &shader, PipelineLayoutCreateInfo layout, Com
 Pipeline makePipeline(Shader const &shader, PipelineLayoutCreateInfo layout, RaytracingPipelineCreateInfo const &ci);
 
 void allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationInfo ci = { });
-bool writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorWrite> const &writes, uint frame = 0);
+bool writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorWrite> const &writes, std::vector<DescriptorCopy> const &copies = {}, uint frame = 0);
 bool bindDescriptorSet(VkCommandBuffer cb, Pipeline const &pipeline, uint32_t set, uint32_t frame = 0, std::vector<uint32_t> offsets = { });
 
 void destroy(Pipeline &pipeline);

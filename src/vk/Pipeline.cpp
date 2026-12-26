@@ -94,19 +94,6 @@ static constexpr VkFormat toVulkanFormat(SpvReflectFormat const &format) {
     }
 }
 
-struct Reflection {
-    std::unordered_map<std::string, DescriptorBinding> descriptorNames;
-    std::vector<VkPipelineShaderStageCreateInfo> stages;
-    std::map<uint32_t, egn::SparseSet<VkDescriptorSetLayoutBinding>> descSets;
-    std::map<uint32_t, egn::SparseSet<VkDescriptorBindingFlags>> descFlags;
-    std::map<DescriptorBinding, SpvReflectDescriptorBinding> descBindings;
-    std::map<std::pair<uint32_t, uint32_t>, VkPushConstantRange> pushConstants;
-    std::unordered_map<uint32_t, VkFormat> input;
-    std::unordered_map<uint32_t, VkFormat> output;
-
-    uint maxUnsizedDescSize = 0;
-    uint allocatedDescSize = 0;
-};
 static Reflection reflect(Shader const &shader) {
     Reflection reflection;
     for(auto const &binDesc : shader.binDescriptors) {
@@ -193,11 +180,10 @@ template <> struct fmt::formatter<DescriptorBinding> {
 };
 
 // TODO: Add more error checking
-static Pipeline::Layout makePipelineLayout(VkDevice dev, PipelineLayoutCreateInfo const &ci, Shader const &shader, void **pReflection) {
+static Pipeline::Layout makePipelineLayout(VkDevice dev, PipelineLayoutCreateInfo const &ci, Shader const &shader, Reflection &reflection) {
     Pipeline::Layout layout;
-    *pReflection = new Reflection(reflect(shader));
-    auto &reflection = *static_cast<Reflection *>(*pReflection);
-    reflection.maxUnsizedDescSize = ci.maxUnsizedDescriptorSize;
+    layout.maxUnsizedDescSize = ci.maxUnsizedDescriptorSize;
+    reflection = reflect(shader);
 
     LOG_TRACE("Making pipeline layout");
 
@@ -287,8 +273,7 @@ Pipeline egn::vk::makePipeline(Shader const &shader, PipelineLayoutCreateInfo la
         .device = shader.createInfo.device,
     };
 
-    pipeline.layout = makePipelineLayout(dev, layout, shader, &pipeline._reflection);
-    auto const &reflection = *static_cast<Reflection const *>(pipeline._reflection);
+    pipeline.layout = makePipelineLayout(dev, layout, shader, pipeline.reflection);
 
     VkPipelineVertexInputStateCreateInfo vertexInputState{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -370,8 +355,8 @@ Pipeline egn::vk::makePipeline(Shader const &shader, PipelineLayoutCreateInfo la
     VkGraphicsPipelineCreateInfo pipelineCI{ .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
         .pNext = &renderingCI,
         .flags = ci.flags,
-        .stageCount = (uint32_t) reflection.stages.size(),
-        .pStages = reflection.stages.data(),
+        .stageCount = (uint32_t) pipeline.reflection.stages.size(),
+        .pStages = pipeline.reflection.stages.data(),
         .pVertexInputState = &vertexInputState,
         .pInputAssemblyState = &inputAssemblyState,
         .pViewportState = &viewportState,
@@ -398,14 +383,13 @@ Pipeline egn::vk::makePipeline(Shader const &shader, PipelineLayoutCreateInfo la
         .device = shader.createInfo.device
     };
 
-    pipeline.layout = makePipelineLayout(dev, layout, shader, &pipeline._reflection);
-    auto const &reflection = *static_cast<Reflection const *>(pipeline._reflection);
+    pipeline.layout = makePipelineLayout(dev, layout, shader, pipeline.reflection);
 
     VkComputePipelineCreateInfo pipelineCI{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .flags = ci.flags,
-        .stage = *std::find_if(reflection.stages.begin(),
-            reflection.stages.end(),
+        .stage = *std::find_if(pipeline.reflection.stages.begin(),
+            pipeline.reflection.stages.end(),
             [](VkPipelineShaderStageCreateInfo const &stage) { return stage.stage == VK_SHADER_STAGE_COMPUTE_BIT; }),
         .layout = pipeline.layout.layout,
     };
@@ -426,7 +410,7 @@ Pipeline egn::vk::makePipeline(Shader const &shader, PipelineLayoutCreateInfo la
         .device = shader.createInfo.device,
     };
 
-    pipeline.layout = makePipelineLayout(dev, layout, shader, &pipeline._reflection);
+    pipeline.layout = makePipelineLayout(dev, layout, shader, pipeline.reflection);
     // auto const &reflection = *static_cast<Reflection const *>(pipeline._reflection);
 
     assert(false && "not implemented!");
@@ -436,16 +420,14 @@ Pipeline egn::vk::makePipeline(Shader const &shader, PipelineLayoutCreateInfo la
 }
 
 void egn::vk::allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationInfo ci) {
-    assert(pipeline._reflection);
-    auto &reflection = *static_cast<Reflection *>(pipeline._reflection);
-    uint32_t numDescriptors = reflection.descSets.size();
+    uint32_t numDescriptors = pipeline.reflection.descSets.size();
 
     if(numDescriptors == 0) {
         return;
     }
 
     if(pipeline.descriptorSets.sets.size() != 0) {
-        if(ci.unsizedDescSize <= reflection.allocatedDescSize && ci.numFrames <= pipeline.descriptorSets.sets.size()) {
+        if(ci.unsizedDescSize <= pipeline.descriptorSets._allocatedDescSize && ci.numFrames <= pipeline.descriptorSets.sets.size()) {
             return;
         }
 
@@ -459,38 +441,47 @@ void egn::vk::allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationIn
 
     LOG_TRACE("Allocating descriptor sets.");
 
-    if(ci.unsizedDescSize > reflection.maxUnsizedDescSize) {
-        LOG_ERROR("Unsized descriptors with size {} are over capacity of the pipeline layout {}!", ci.unsizedDescSize, reflection.maxUnsizedDescSize);
+    if(ci.unsizedDescSize > pipeline.layout.maxUnsizedDescSize) {
+        LOG_ERROR("Unsized descriptors with size {} are over capacity of the pipeline layout {}!", ci.unsizedDescSize, pipeline.layout.maxUnsizedDescSize);
         assert(false);
     }
 
     // Descriptor pool
     SparseSet<VkDescriptorPoolSize> poolSizes;
-    for(auto const &[set, bindings] : reflection.descSets) {
+    VkDescriptorPoolCreateFlags poolFlags = ci.poolFlags;
+    for(auto const &[set, bindings] : pipeline.reflection.descSets) {
         for(auto const &binding : bindings.dense()) {
-            auto const &flags = reflection.descFlags.at(set).get(binding.binding);
+            auto const &flags = pipeline.reflection.descFlags.at(set).get(binding.binding);
             auto &size = poolSizes[binding.descriptorType];
             size.type = binding.descriptorType;
             size.descriptorCount += (flags & VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT ? ci.unsizedDescSize : binding.descriptorCount) *
                                     ci.numFrames;
+
+            if(flags & VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT) {
+                poolFlags |= VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+            }
         }
     }
-    VkDescriptorPoolCreateInfo poolCI{ .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+
+    VkDescriptorPoolCreateInfo poolCI{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .flags = poolFlags,
         .maxSets = numDescriptors * ci.numFrames,
         .poolSizeCount = (uint32_t) poolSizes.size(),
-        .pPoolSizes = poolSizes.dense().data() };
+        .pPoolSizes = poolSizes.dense().data(),
+    };
     CHECK_VK_RES(vkCreateDescriptorPool(pipeline.device, &poolCI, nullptr, &pipeline.descriptorSets.pool));
 
     // Allocate descriptors
     for(uint i = 0; i < ci.numFrames; ++i) {
         auto &sets = pipeline.descriptorSets.sets.emplace_back();
-        for(auto const &[set, bindings] : reflection.descSets) {
+        for(auto const &[set, bindings] : pipeline.reflection.descSets) {
             auto &dstSet = sets[set];
 
             uint32_t count;
             std::optional<VkDescriptorSetVariableDescriptorCountAllocateInfo> variableSizedBinding;
             for(auto binding : bindings.dense()) {
-                auto const &flags = reflection.descFlags.at(set).get(binding.binding);
+                auto const &flags = pipeline.reflection.descFlags.at(set).get(binding.binding);
                 if(flags & VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT) {
                     count = ci.unsizedDescSize;
                     variableSizedBinding = {
@@ -513,9 +504,9 @@ void egn::vk::allocateDescriptors(vk::Pipeline &pipeline, DescriptorAllocationIn
         }
     }
 
-    reflection.allocatedDescSize = ci.unsizedDescSize;
+    pipeline.descriptorSets._allocatedDescSize = ci.unsizedDescSize;
 }
-bool egn::vk::writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorWrite> const &writes, uint32_t frame) {
+bool egn::vk::writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorWrite> const &writes, std::vector<DescriptorCopy> const &copies, uint32_t frame) {
     if(frame >= pipeline.descriptorSets.sets.size()) {
         LOG_ERROR("vk::writeDescriptors: Frame {} is outside of descriptor frames with size of {}!", frame, pipeline.descriptorSets.sets.size());
         LOG_WARN("Have you forgot to call vk::allocateDescriptors?");
@@ -527,16 +518,15 @@ bool egn::vk::writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorW
     }
 
     assert(pipeline.valid);
-    assert(pipeline._reflection);
-    auto const &reflection = *static_cast<Reflection *>(pipeline._reflection);
 
     std::vector<VkWriteDescriptorSet> descWrites;
     descWrites.reserve(writes.size());
+    std::vector<VkCopyDescriptorSet> descCopies;
     for(auto const &write : writes) {
         // Might be optimized away
-        if(!reflection.descSets.contains(write.dstSet))
+        if(!pipeline.reflection.descSets.contains(write.dstSet))
             continue;
-        auto const &set = reflection.descSets.at(write.dstSet);
+        auto const &set = pipeline.reflection.descSets.at(write.dstSet);
         if(!set.contains(write.dstBinding))
             continue;
 
@@ -552,8 +542,28 @@ bool egn::vk::writeDescriptors(Pipeline const &pipeline, std::vector<DescriptorW
             .pTexelBufferView = write.texelBufferView.data(),
         });
     }
+    for(auto const &copy : copies) {
+        // Might be optimized away
+        if(!pipeline.reflection.descSets.contains(copy.dstSet) || !pipeline.reflection.descSets.contains(copy.srcSet))
+            continue;
+        auto const &srcSet = pipeline.reflection.descSets.at(copy.srcSet);
+        auto const &dstSet = pipeline.reflection.descSets.at(copy.dstSet);
+        if(!dstSet.contains(copy.dstBinding) || !srcSet.contains(copy.dstBinding))
+            continue;
 
-    vkUpdateDescriptorSets(pipeline.device, descWrites.size(), descWrites.data(), 0, nullptr);
+        descCopies.emplace_back(VkCopyDescriptorSet{
+            .sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET,
+            .srcSet = pipeline.descriptorSets.sets.at(frame).at(copy.dstSet).set,
+            .srcBinding = copy.srcBinding,
+            .srcArrayElement = copy.srcArrayElement,
+            .dstSet = pipeline.descriptorSets.sets.at(frame).at(copy.dstSet).set,
+            .dstBinding = copy.dstBinding,
+            .dstArrayElement = copy.dstArrayElement,
+            .descriptorCount = copy.descriptorCount,
+        });
+    }
+
+    vkUpdateDescriptorSets(pipeline.device, descWrites.size(), descWrites.data(), descCopies.size(), descCopies.data());
 
     return true;
 }
@@ -576,9 +586,7 @@ bool egn::vk::bindDescriptorSet(VkCommandBuffer cb, Pipeline const &pipeline, ui
     }
 
     assert(pipeline.valid);
-    assert(pipeline._reflection);
     // auto const &reflection = *static_cast<Reflection *>(pipeline._reflection);
-
 
     VkPipelineBindPoint bindPoint;
     switch(pipeline.type) {
@@ -588,7 +596,8 @@ bool egn::vk::bindDescriptorSet(VkCommandBuffer cb, Pipeline const &pipeline, ui
         default: bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; LOG_ERROR("Invalid pipeline descriptor bind!");
     }
 
-    vkCmdBindDescriptorSets(cb, bindPoint, pipeline.layout.layout, set, 1, &pipeline.descriptorSets.sets.at(frame).at(set).set, offsets.size(), offsets.data());
+    vkCmdBindDescriptorSets(cb, bindPoint, pipeline.layout.layout, set, 1, &pipeline.descriptorSets.sets.at(frame).at(set).set, offsets.size(),
+        offsets.data());
 
     return true;
 }
@@ -606,9 +615,6 @@ void egn::vk::destroy(Pipeline &pipeline) {
         if(layout != VK_NULL_HANDLE)
             vkDestroyDescriptorSetLayout(pipeline.device, layout, nullptr);
     }
-
-    if(pipeline._reflection)
-        delete static_cast<Reflection *>(pipeline._reflection);
 
     vkDestroyPipelineLayout(pipeline.device, pipeline.layout.layout, nullptr);
     vkDestroyPipeline(pipeline.device, pipeline.pipeline, nullptr);

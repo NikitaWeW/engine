@@ -148,4 +148,17 @@ inline constexpr VkRect2D getScissor(Camera3D const &camera) {
     };
 }
 
+inline constexpr VkFormat getImageFormat(Entity image, VkFormat fallback = MAIN_IMAGE_INFO.imageInfo.format) {
+    if(image.valid()) {
+        if(image.contains<vk::Image>()) {
+            if(image.contains<vk::Image>())
+                return image.get<vk::Image>().createInfo.image.format;
+            if(image.contains<vk::ImageCreateInfo>()) 
+                return image.get<vk::ImageCreateInfo>().image.format;
+        }
+    }
+
+    return fallback;
+}
+
 }

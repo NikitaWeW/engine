@@ -64,12 +64,21 @@ public:
         std::vector<Entity> images;
         std::unordered_map<Entity, uint32_t> indices;
         std::vector<ImageDescriptorWrite> imageInfos; // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-        uint32_t processedCount = 0; // That actually were submitted.
     };
     inline Entity getProcessedImages() const {
         return mProcessedImages;
     }
 
+    inline void setRegistry(Registry &reg) {
+        if(mProcessedImages.pReg() != &reg) {
+            auto view = reg.view<ProcessedImages>();
+            if(view.empty()) {
+                mProcessedImages = reg.create<ProcessedImages>();
+            } else {
+                mProcessedImages = *view.begin();
+            }
+        }
+    }
     inline void setAllocInfo(vk::AllocationCreateInfo const &allocInfo) {
         mAllocInfo = allocInfo;
     }

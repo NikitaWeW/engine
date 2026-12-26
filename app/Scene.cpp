@@ -180,6 +180,7 @@ void scene::TestScene::cycleAnimations(egn::Registry &reg) {
     }
 }
 void scene::TestScene::update(egn::Registry &reg, float deltatime) {
+    ZoneScoped;
     mRuntime += deltatime;
 
     updateHotkeys(reg);

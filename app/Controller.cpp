@@ -70,7 +70,7 @@ void ControlledCamera::update(egn::Registry &reg, float dt) {
         cameraPosition.position += velocity * dt;
 
         camera.rotation.velocity += rotVel;
-        camera.rotation.falloff = rotVel == glm::vec2(0) ? glm::vec2(10) : glm::vec2(1);
+        camera.rotation.falloff = rotVel == glm::vec2(0) ? glm::vec2(20) : glm::vec2(1);
         camera.rotation.edges = glm::vec2(0, 25);
         camera.rotation.update(dt);
 

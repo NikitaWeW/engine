@@ -138,6 +138,7 @@ constexpr VkFormat egn::toVkFormat(ImageFormat const &format) noexcept {
 }
 
 uint32_t ResourceAllocator::processImage(Entity eImage) {
+    ZoneScoped;
     assert(eImage.valid() && (eImage.contains<Image>()) && "Invalid model!");
     assert(mCommandBuffer && "ResourceAllocator uninitialized! (Make sure to not use the default constructor)");
     if(!eImage.contains<vk::Image>() && eImage.contains<Image>()) {
@@ -226,6 +227,7 @@ uint32_t ResourceAllocator::processImage(Entity eImage) {
     return eImage.get<ImageIndex>().index;
 }
 void ResourceAllocator::processModel(Entity eModel) {
+    ZoneScoped;
     assert(eModel.valid() && eModel.contains<Model>() && "Invalid model!");
     if(eModel.contains<VulkanModel>())
         return;
@@ -312,7 +314,11 @@ void DescriptorManager::erase(Entity pipeline, vk::DescriptorBinding binding, ui
 }
 static void updateCounter(Entity e) {
     assert(e.valid());
-    assert(e.contains<ResourceDirty>());
+
+    if(!e.contains<ResourceDirty>()) {
+        return;
+    }
+
     assert(e.contains<DescriptorResourceUsage>());
     auto &updateCount = e.get<ResourceDirty>().updateCount;
     auto const &usageCount = e.get<DescriptorResourceUsage>().usageCount;
@@ -322,6 +328,7 @@ static void updateCounter(Entity e) {
     }
 }
 void DescriptorManager::update(uint frame) {
+    ZoneScoped;
     std::map<Entity, std::vector<vk::DescriptorWrite>> writes;
     for(auto const &write : mWrites) {
         if(write.dstFrame != frame) {
@@ -364,45 +371,47 @@ void DescriptorManager::update(uint frame) {
         for(auto const &info : write.imageInfo) {
             assert(info.resource.contains<vk::Image>() && "Invalid write!");
             auto &res = info.resource.get<vk::Image>();
-            descWrite.imageInfo.emplace_back(VkDescriptorImageInfo{ .sampler = res.sampler, .imageView = res.view, .imageLayout = info.layout });
+            descWrite.imageInfo.emplace_back(VkDescriptorImageInfo{
+                .sampler = res.sampler,
+                .imageView = res.view,
+                .imageLayout = info.layout,
+            });
+            updateCounter(info.resource);
         }
         for(auto const &info : write.bufferInfo) {
             assert(info.resource.contains<vk::Buffer>() && "Invalid write!");
             auto &res = info.resource.get<vk::Buffer>();
-            descWrite.bufferInfo.emplace_back(VkDescriptorBufferInfo{ .buffer = res.buffer, .offset = info.offset, .range = info.size });
+            descWrite.bufferInfo.emplace_back(VkDescriptorBufferInfo{
+                .buffer = res.buffer,
+                .offset = info.offset,
+                .range = info.size,
+            });
+            updateCounter(info.resource);
         }
 
         writes[ePipeline].emplace_back(std::move(descWrite));
-
-        // LOG_TRACE("Updating pipeline {} set {} binding {} frame {} element {} images {} buffers {}", write.dstPipeline, write.dstSet,
-        //     write.dstBinding, write.dstFrame, write.dstElement, write.imageInfo.size(), write.bufferInfo.size());
-        for(auto const &info : write.imageInfo) {
-            if(info.resource.contains<ResourceDirty>()) {
-                updateCounter(info.resource);
-            }
-            // LOG_TRACE("  image {} {}", Entity(info.resource), string_VkImageLayout(info.layout));
-        }
-        for(auto const &info : write.bufferInfo) {
-            if(info.resource.contains<ResourceDirty>()) {
-                updateCounter(info.resource);
-            }
-            // LOG_TRACE("  buffer {} offset {} size {}", Entity(info.resource), info.offset, info.size);
-        }
     }
 
     for(auto &[ePipeline, descWrites] : writes) {
-        if(ePipeline.contains<ResourceDirty>()) {
-            updateCounter(ePipeline);
-        }
+        updateCounter(ePipeline);
+
+        auto &pipeline = Entity(ePipeline).get<vk::Pipeline>();
+        vkDeviceWaitIdle(pipeline.device);
+
         // Automatically checks if the required num of unsized descriptors is bigger.
         // clang-format off
-        vk::allocateDescriptors(Entity(ePipeline).get<vk::Pipeline>(), {
+        vk::allocateDescriptors(pipeline, {
             .numFrames = frame,
             .unsizedDescSize = std::max_element(descWrites.begin(), descWrites.end(), 
                 [](auto const &lhs, auto const &rhs) { return lhs.size() < rhs.size(); })->size(),
         });
         // clang-format on
-        vk::writeDescriptors(ePipeline.get<vk::Pipeline>(), descWrites, frame);
+        vk::writeDescriptors(pipeline, descWrites, { }, frame);
+
+        // Clean up dirty resources that don't have any descriptors.
+        for(auto e : ePipeline.reg().view<ResourceDirty>(exclude<rg::ResourceUsage>())) {
+            e.erase<ResourceDirty>();
+        }
     }
 
     for(auto const &write : mWrites) {

@@ -229,6 +229,11 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
 
     scene->setup(sReg);
 
+
+    egn::ResourceAllocator resourceAllocator;
+    resourceAllocator.setAllocInfo(ALLOCATION_INFO);
+    resourceAllocator.setRegistry(sReg);
+
     egn::IRenderer *renderer = nullptr;
     scene->setupRenderer(sReg, &renderer, swapchain.get<egn::vk::Device>());
 
@@ -291,9 +296,6 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
             vkSetDebugUtilsObjectNameEXT(device, &name_info);
         }
     }
-
-    egn::ResourceAllocator resourceAllocator;
-    resourceAllocator.setAllocInfo(ALLOCATION_INFO);
 
     LOG_INFO("Starting rendering.");
 

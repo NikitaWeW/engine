@@ -11,12 +11,13 @@ constexpr static Clay_ElementId getId(egn::Entity e) {
             .isStaticallyAllocated = false,
             .length = static_cast<int32_t>(e.name().length()),
             .chars = e.name().data(),
-        } };
+        }, };
 }
 
 constexpr static Clay_SizingAxis getSizingAxis(egn::ui::Layout::SizingAxis const &axis) {
     Clay_SizingAxis res;
     switch(axis.type) {
+        default:
         case egn::ui::Layout::SizingAxis::Type::Fit:
             res.type = CLAY__SIZING_TYPE_FIT;
             res.size.minMax.min = axis.size.min;
@@ -42,6 +43,7 @@ constexpr static Clay_SizingAxis getSizingAxis(egn::ui::Layout::SizingAxis const
 }
 constexpr static Clay_LayoutAlignmentX getAlignment(egn::ui::Layout::ChildAlignment::X const &a) {
     switch(a) {
+        default:
         case egn::ui::Layout::ChildAlignment::X::Left: return CLAY_ALIGN_X_LEFT;
         case egn::ui::Layout::ChildAlignment::X::Right: return CLAY_ALIGN_X_RIGHT;
         case egn::ui::Layout::ChildAlignment::X::Center: return CLAY_ALIGN_X_CENTER;
@@ -49,6 +51,7 @@ constexpr static Clay_LayoutAlignmentX getAlignment(egn::ui::Layout::ChildAlignm
 }
 constexpr static Clay_LayoutAlignmentY getAlignment(egn::ui::Layout::ChildAlignment::Y const &a) {
     switch(a) {
+        default:
         case egn::ui::Layout::ChildAlignment::Y::Top: return CLAY_ALIGN_Y_TOP;
         case egn::ui::Layout::ChildAlignment::Y::Bottom: return CLAY_ALIGN_Y_BOTTOM;
         case egn::ui::Layout::ChildAlignment::Y::Center: return CLAY_ALIGN_Y_CENTER;
@@ -56,6 +59,7 @@ constexpr static Clay_LayoutAlignmentY getAlignment(egn::ui::Layout::ChildAlignm
 }
 constexpr static Clay_LayoutDirection getLayoutDirection(egn::ui::Layout::Direction const &direction) {
     switch(direction) {
+        default:
         case egn::ui::Layout::Direction::LeftToRight: return CLAY_LEFT_TO_RIGHT;
         case egn::ui::Layout::Direction::TopToBottom: return CLAY_TOP_TO_BOTTOM;
     }
@@ -79,6 +83,7 @@ constexpr static Clay_LayoutConfig getLayout(egn::ui::Layout const &layout) {
 }
 static Clay_FloatingAttachPointType getAttachPoints(egn::ui::FloatingElement::AttachPoints::Type const &points) {
     switch(points) {
+        default:
         case egn::ui::FloatingElement::AttachPoints::Type::LeftTop: return CLAY_ATTACH_POINT_LEFT_TOP;
         case egn::ui::FloatingElement::AttachPoints::Type::LeftCenter: return CLAY_ATTACH_POINT_LEFT_CENTER;
         case egn::ui::FloatingElement::AttachPoints::Type::LeftBottom: return CLAY_ATTACH_POINT_LEFT_BOTTOM;
@@ -92,6 +97,7 @@ static Clay_FloatingAttachPointType getAttachPoints(egn::ui::FloatingElement::At
 }
 static Clay_PointerCaptureMode getPointerMode(egn::ui::FloatingElement::PointerCaptureMode const &mode) {
     switch(mode) {
+        default:
         case egn::ui::FloatingElement::PointerCaptureMode::Capture: return CLAY_POINTER_CAPTURE_MODE_CAPTURE;
         case egn::ui::FloatingElement::PointerCaptureMode::Passthrough: return CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
         case egn::ui::FloatingElement::PointerCaptureMode::Parent:
@@ -101,6 +107,7 @@ static Clay_PointerCaptureMode getPointerMode(egn::ui::FloatingElement::PointerC
 }
 static Clay_FloatingAttachToElement getAttachTo(egn::ui::FloatingElement::AttachToElement const &to) {
     switch(to) {
+        default:
         case egn::ui::FloatingElement::AttachToElement::None: return CLAY_ATTACH_TO_NONE;
         case egn::ui::FloatingElement::AttachToElement::Parent: return CLAY_ATTACH_TO_PARENT;
         case egn::ui::FloatingElement::AttachToElement::ElementWithId: return CLAY_ATTACH_TO_ELEMENT_WITH_ID;
@@ -109,6 +116,7 @@ static Clay_FloatingAttachToElement getAttachTo(egn::ui::FloatingElement::Attach
 }
 static Clay_FloatingClipToElement getFloatingClip(egn::ui::FloatingElement::ClipToElement const &to) {
     switch(to) {
+        default:
         case egn::ui::FloatingElement::ClipToElement::None: return CLAY_CLIP_TO_NONE;
         case egn::ui::FloatingElement::ClipToElement::AttachedParent: return CLAY_CLIP_TO_ATTACHED_PARENT;
     }
@@ -209,14 +217,14 @@ static void processElement(egn::Entity e) {
 }
 
 struct RectInstance {
-    float x, y, w, h; // Draw where on screen
-    float u, v; // Image region
-    float r, g, b, a; // Color
+    glm::vec2 pos;
+    glm::vec2 size;
+    glm::vec4 color;
+    int32_t textureIndex = -1;
     float radiusTL, radiusTR; // Corner rounding
     float radiusBL, radiusBR; //
     float borderL, borderR; // Border widths
     float borderT, borderB; //
-    int32_t textureIndex = -1;
 };
 struct RenderData {
     std::vector<RectInstance> instances;
@@ -249,27 +257,25 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
             bool isImage = cmd.commandType == CLAY_RENDER_COMMAND_TYPE_IMAGE;
 
             RectInstance &dst = data.instances.emplace_back();
-            dst.x = boundingBox.x;
-            dst.y = boundingBox.y;
-            dst.w = boundingBox.width;
-            dst.h = boundingBox.height;
+            dst.pos.x = boundingBox.x;
+            dst.pos.y = boundingBox.y;
+            dst.size.x = boundingBox.width;
+            dst.size.y = boundingBox.height;
 
             if(isImage) {
                 auto const &imageInfo = static_cast<egn::ui::Image *>(cmd.renderData.image.imageData);
                 auto index = imageInfo->image.get<egn::ResourceAllocator::ImageIndex>().index;
-                auto const &image = imageInfo->image.get<egn::vk::Image>();
-                dst.u = image.createInfo.image.dimensions.width;
-                dst.v = image.createInfo.image.dimensions.height;
+                // auto const &image = imageInfo->image.get<egn::vk::Image>();
                 dst.textureIndex = index;
             } else {
                 dst.textureIndex = -1; // This means no image, use albedo color
             }
 
             // colour
-            dst.r = c.r;
-            dst.g = c.g;
-            dst.b = c.b;
-            dst.a = c.a;
+            dst.color.r = c.r;
+            dst.color.g = c.g;
+            dst.color.b = c.b;
+            dst.color.a = c.a;
 
             // corner radii
             Clay_CornerRadius r = config.cornerRadius;
@@ -313,10 +319,10 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
 
             RectInstance &dst = data.instances.emplace_back();
 
-            dst.x = x - left;
-            dst.y = y - top;
-            dst.w = w + right;
-            dst.h = h + bottom;
+            dst.pos.x = x - left;
+            dst.pos.y = y - top;
+            dst.size.x = w + right;
+            dst.size.y = h + bottom;
 
             dst.borderB = bottom;
             dst.borderL = left;
@@ -328,22 +334,22 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
             constexpr bool CLAY_BORDERS_ARE_INSET = true;
             if(CLAY_BORDERS_ARE_INSET) {
                 // Normal behaviour
-                dst.x = x;
-                dst.y = y;
-                dst.w = w;
-                dst.h = h;
+                dst.pos.x = x;
+                dst.pos.y = y;
+                dst.size.x = w;
+                dst.size.y = h;
             } else {
                 // Hypothetical behaviour, if the borders were outside
-                dst.x = x - left;
-                dst.y = y - top;
-                dst.w = w + left + right;
-                dst.h = h + top + bottom;
+                dst.pos.x = x - left;
+                dst.pos.y = y - top;
+                dst.size.x = w + left + right;
+                dst.size.y = h + top + bottom;
             }
 
-            dst.r = rf;
-            dst.g = gf;
-            dst.b = bf;
-            dst.a = af;
+            dst.color.r = rf;
+            dst.color.g = gf;
+            dst.color.b = bf;
+            dst.color.a = af;
 
             dst.radiusTL = br.cornerRadius.topLeft;
             dst.radiusTR = br.cornerRadius.topRight;
@@ -386,7 +392,7 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
                 sizeof(pushConstants),
                 &pushConstants);
 
-            vkCmdDrawIndexed(cb, 3, data.instances.size(), 0, 0, 0);
+            vkCmdDrawIndexed(cb, 4, data.instances.size(), 0, 0, 0);
         }
 
         // Clear instance arrays, as they were flushed to their render calls
@@ -468,7 +474,7 @@ void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std
             builder.addResourceWrite({ "ui_target", COLOR_ATTACHMENT_TRAITS });
             builder->addAliasResource(dst, "ui_target");
         },
-        [&](RenderData &passData, rg::RenderGraph const &result, void *pRenderer) {
+        [&](rg::RenderGraph const &result, RenderData &passData, void *pRenderer) {
             PassData &renderer = *static_cast<PassData *>(pRenderer);
             passData.target = result.getResource("ui_target");
             if(!passData.quadPipeline.valid()) {
@@ -477,7 +483,7 @@ void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std
                     .input = {
                     },
                     .attachments = {
-                        .color = {passData.target.get<vk::Image>().createInfo.image.format},
+                        .color = {getImageFormat(passData.target, egn::MAIN_IMAGE_INFO.imageInfo.format)},
                     },
                     .depthStencil = {
                     },
@@ -486,26 +492,31 @@ void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std
                     .blending = {
                         .attachments = { ALPHA_BLENDING },
                     }
-                }, { .unsizedDescriptors = { { 0, 0 } } });
+                }, { 
+                    .unsizedDescriptors = { { 0, 0 } }, 
+                    .descriptorBindingFlags = {{{0, 0}, VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT}}, 
+                    .descriptorSetFlags = {{0, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT}},
+                });
             }
             assert(passData.quadPipeline.valid());
             passData.instances.reserve(4098);
         },
-        [&](RenderData &passData, VkCommandBuffer cb, void *pRenderer) {
+        [&](VkCommandBuffer cb, RenderData &passData, void *pRenderer) {
             PassData &renderer = *static_cast<PassData *>(pRenderer);
-            auto const &dimensions = passData.target.get<vk::Image>().createInfo.image.dimensions;
-            Clay_SetLayoutDimensions(Clay_Dimensions{ static_cast<float>(dimensions.width), static_cast<float>(dimensions.height) });
-            // TODO: input
-            // Clay_SetPointerState(Clay_Vector2{ mousePositionX, mousePositionY }, isMouseDown);
-            // Clay_UpdateScrollContainers(true, (Clay_Vector2) { mouseWheelX, mouseWheelY }, deltaTime);
-
-            Clay_BeginLayout();
 
             auto targets = renderer.registry->view<UiTarget>();
             if(!targets.empty()) {
+                auto const &dimensions = passData.target.get<vk::Image>().createInfo.image.dimensions;
+                Clay_SetLayoutDimensions(Clay_Dimensions{ static_cast<float>(dimensions.width), static_cast<float>(dimensions.height) });
+                // TODO: input
+                // Clay_SetPointerState(Clay_Vector2{ mousePositionX, mousePositionY }, isMouseDown);
+                // Clay_UpdateScrollContainers(true, (Clay_Vector2) { mouseWheelX, mouseWheelY }, deltaTime);
+
+                Clay_BeginLayout();
+
                 processElement(passData.target);
                 Clay_RenderCommandArray ca = Clay_EndLayout(renderer.deltatime);
-    
+
                 draw(cb, ca, passData, renderer);
             }
         }

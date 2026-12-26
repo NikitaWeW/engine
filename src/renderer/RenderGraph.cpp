@@ -101,6 +101,9 @@ struct egn::rg::_impl::RenderGraphImpl {
     inline RenderGraphResourceInfo const &getRes(std::string const &name) const {
         return const_cast<RenderGraphImpl *>(this)->getRes(name);
     }
+    inline AliasResourceInfo const &getAlias(std::string const &name) const {
+        return const_cast<RenderGraphImpl *>(this)->getAlias(name);
+    }
 };
 
 bool RenderGraphResourceBuilder::addResource(std::string const &name, RenderGraphResourceCreateInfo info) {
@@ -487,6 +490,81 @@ bool egn::rg::_impl::setupRenderGraph(RenderGraphBuilder const &builder, void *d
     return true;
 }
 
+// Cull passes results of which are not used anywhere,
+// Unless the resource is external
+static bool isPassUsed(std::string const &name, _impl::RenderGraphImpl const &renderGraph) {
+    auto const &pass = renderGraph.passes.at(name);
+    for(auto const &resource : pass.writes) {
+        if(renderGraph.isAlias(resource.name)) {
+            auto const &info = renderGraph.getAlias(resource.name);
+            auto const &targetInfo = renderGraph.getRes(info.realTarget);
+            if(targetInfo.ci.type == RenderGraphResourceCreateInfo::External) {
+                return true;
+            }
+            if(!info.usage.read.empty()) {
+                for(auto const &read : info.usage.read) {
+                    auto const &readInfo = info.usage.used.at(read.index);
+                    if(readInfo.name != name && isPassUsed(readInfo.name, renderGraph)) {
+                        return true;
+                    }
+                }
+            }
+            if(!targetInfo.usage.read.empty()) {
+                for(auto const &read : targetInfo.usage.read) {
+                    auto const &readInfo = targetInfo.usage.used.at(read.index);
+                    if(readInfo.name != name && isPassUsed(readInfo.name, renderGraph)) {
+                        return true;
+                    }
+                }
+            }
+            for(auto const &alias : targetInfo.aliased) {
+                auto const &info = renderGraph.getAlias(alias);
+                if(renderGraph.getRes(info.realTarget).ci.type == RenderGraphResourceCreateInfo::External) {
+                    return true;
+                }
+                if(!info.usage.read.empty()) {
+                    for(auto const &read : info.usage.read) {
+                        auto const &readInfo = info.usage.used.at(read.index);
+                        if(readInfo.name != name && isPassUsed(readInfo.name, renderGraph)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } else {
+            auto const &info = renderGraph.getRes(resource.name);
+            if(info.ci.type == RenderGraphResourceCreateInfo::External) {
+                return true;
+            }
+            if(!info.usage.read.empty()) {
+                for(auto const &read : info.usage.read) {
+                    auto const &readInfo = info.usage.used.at(read.index);
+                    if(readInfo.name != name && isPassUsed(readInfo.name, renderGraph)) {
+                        return true;
+                    }
+                }
+            }
+            for(auto const &alias : info.aliased) {
+                auto const &info = renderGraph.getAlias(alias);
+                if(renderGraph.getRes(info.realTarget).ci.type == RenderGraphResourceCreateInfo::External) {
+                    return true;
+                }
+                if(!info.usage.read.empty()) {
+                    for(auto const &read : info.usage.read) {
+                        auto const &readInfo = info.usage.used.at(read.index);
+                        if(readInfo.name != name && isPassUsed(readInfo.name, renderGraph)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    RG_LOG_TRACE("Pass \"{}\" is unused!", pass.name);
+    return false;
+}
+
 // Traverse the DAG
 // Bunch of noodles because the render graph is stored in a complex manner, bummer!
 static bool processPass(std::string const &passName, _impl::RenderGraphImpl &renderGraph, uint depth, bool backtrack = false) {
@@ -506,46 +584,16 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
 
     auto &pass = renderGraph.passes.at(passName);
 
-    // Cull passes results of which are not used anywhere,
-    // Unless the resource is external
-    bool used = false;
-    for(auto const &resource : pass.writes) {
-        if(renderGraph.isAlias(resource.name)) {
-            auto const &info = renderGraph.getAlias(resource.name);
-            auto const &targetInfo = renderGraph.getRes(info.realTarget);
-            if(!info.usage.read.empty() || !targetInfo.usage.read.empty() || targetInfo.ci.type == RenderGraphResourceCreateInfo::External) {
-                used = true;
-                break;
-            }
-        } else {
-            auto const &info = renderGraph.getRes(resource.name);
-            if(!info.usage.read.empty() || info.ci.type == RenderGraphResourceCreateInfo::External) {
-                used = true;
-                break;
-            }
-            for(auto const &alias : info.aliased) {
-                auto const &info = renderGraph.getAlias(alias);
-                if(!info.usage.read.empty() || renderGraph.getRes(info.realTarget).ci.type == RenderGraphResourceCreateInfo::External) {
-                    used = true;
-                    break;
-                }
-            }
-            if(used) {
-                break;
-            }
-        }
-    }
-    if(!used) {
-        RG_LOG_TRACE("Pass \"{}\" is unused!", pass.name);
+    if(!isPassUsed(pass.name, renderGraph)) {
         return true;
     }
 
     RG_LOG_TRACE("Processing pass \"{}\"", pass.name);
     
     // Already checked the dependencies
-    if(nodeState == NodeState::Visited) {
-        goto check_children;
-    }
+    // if(nodeState == NodeState::Visited) {
+    //     goto check_children;
+    // }
 
     // Process passes that read from history resources
     for(auto const &write : pass.writes) {
@@ -554,6 +602,7 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
             if(dependent.history) {
                 auto const &name = resource.usage.used.at(dependent.index).name;
                 if(name != pass.name) {
+                    RG_LOG_TRACE("  \"{}\" reads history \"{}\"", name, resource.name);
                     processPass(name, renderGraph, depth, true);
                 }
             }
@@ -564,6 +613,7 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
                 if(dependent.history) {
                     auto const &name = resource.usage.used.at(dependent.index).name;
                     if(name != pass.name) {
+                        RG_LOG_TRACE("  \"{}\" reads history \"{}\"", name, resource.name);
                         processPass(name, renderGraph, depth, true);
                     }
                 }
@@ -613,21 +663,36 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
             return false;
         }
     }
+    // Process passes that write to the resources that the resources that this pass writes alias
+    for(auto const &resource : pass.writes) {
+        if(!renderGraph.isAlias(resource.name)) {
+            continue;
+        }
+
+        auto const &aliasInfo = renderGraph.getAlias(resource.name);
+        auto const &info = renderGraph.resources.at(aliasInfo.realTarget);
+
+        if(info.usage.written.index != -1) {
+            auto const &dependency = info.usage.used.at(info.usage.written.index);
+            if(dependency.name != pass.name) {
+                RG_LOG_TRACE("  \"{}\" writes to \"{}\" that \"{}\" aliases, which is written.", dependency.name, info.name, aliasInfo.name);
+                if(!processPass(dependency.name, renderGraph, depth - 1, true)) {
+                    return false;
+                }
+            }
+        }
+    }
 
     if(nodeState == NodeState::None) {
         RG_LOG_TRACE("  Adding pass \"{}\"", passName);
         pass.index = renderGraph.passStack.size();
         renderGraph.passStack.emplace_back(pass.name);
+        nodeState = NodeState::Added;
         if(backtrack) {
             RG_LOG_TRACE("  Backtracking.");
-            nodeState = NodeState::Visited;
             return true;
-        } else {
-            nodeState = NodeState::Added;
-        }
+        } 
     }
-
-    check_children:
 
     // Process dependents
     for(auto const &resource : pass.writes) {

@@ -19,6 +19,7 @@ void egn::RenderGraphRenderer::build() {
 }
 
 void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint, float) {
+    ZoneScoped;
     mRenderGraph.setResource("target", target);
     for(auto const &passName : mRenderGraph.getPassStack()) {
         auto const &pass = mRenderGraph.getPass(passName);
@@ -26,6 +27,7 @@ void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint
     }
 }
 void egn::RenderGraphRenderer::render(CommandBuffers &commandBuffers) {
+    ZoneScoped;
     assert(getRenderGraph().valid() && "Forgot to build?");
     for(auto passIndex : mRenderGraph.getPassStack()) {
         auto const &pass = mRenderGraph.getPass(passIndex);
