@@ -1,10 +1,11 @@
 #include "engine/renderer/RenderGraphRenderer.hpp"
 
 void egn::RenderGraphRenderer::build() {
+    // Reuse old resources
     if(mRenderGraph.valid()) {
         for(auto const &[name, resource] : mRenderGraph.getResources()) {
             if(resource.ci.type == rg::RenderGraphResourceCreateInfo::Image) {
-                Entity(resource.eResource).try_emplace<rg::RenderGraphUnusedResource>();
+                Entity(mRenderGraph.getPhysicalResources().at(resource.physicalResourceId).resource).try_emplace<rg::RenderGraphUnusedResource>();
             }
         }
     }
@@ -17,7 +18,8 @@ void egn::RenderGraphRenderer::build() {
     }
 }
 
-void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint) {
+void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint, float) {
+    ZoneScoped;
     mRenderGraph.setResource("target", target);
     for(auto const &passName : mRenderGraph.getPassStack()) {
         auto const &pass = mRenderGraph.getPass(passName);
@@ -25,6 +27,7 @@ void egn::RenderGraphRenderer::preFrame(RestrictedEntity<vk::Image> target, uint
     }
 }
 void egn::RenderGraphRenderer::render(CommandBuffers &commandBuffers) {
+    ZoneScoped;
     assert(getRenderGraph().valid() && "Forgot to build?");
     for(auto passIndex : mRenderGraph.getPassStack()) {
         auto const &pass = mRenderGraph.getPass(passIndex);

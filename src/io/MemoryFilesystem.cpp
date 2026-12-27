@@ -114,19 +114,17 @@ void egn::fs::MemoryFile::flush() {
 }
 
 void egn::fs::MemoryFilesystem::setErr(Error *err, std::string msg, std::string path) const {
+    auto message = fmt::format("Memory filesystem error: {}", msg);
     if(err) {
-        auto message = fmt::format("Memory filesystem error: {}", msg);
-        if(err) {
-            *err = {
-                .failed = true,
-                .message = message,
-                .path = path
-            };
-        } else {
-            LOG_ERROR(msg);
-            LOG_WARN("Error path: \"{}\"", path);
-            assert(false && "Filesystem error");
-        }
+        *err = {
+            .failed = true,
+            .message = message,
+            .path = path
+        };
+    } else {
+        LOG_ERROR(msg);
+        LOG_WARN("Error path: \"{}\"", path);
+        assert(false && "Filesystem error");
     }
 }
 uint egn::fs::MemoryFilesystem::getFileIndex(egn::fs::Path path) const {

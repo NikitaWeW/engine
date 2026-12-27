@@ -1,5 +1,4 @@
-#include "engine/vk/RingBuffer.hpp"
-#include "engine/vk/Resource.hpp"
+#include "engine/core/vk.hpp"
 #include "engine/io/Logging.hpp"
 #include "engine/renderer/ResourceManager.hpp" // ResourceDirty
 
@@ -28,6 +27,7 @@ static uint32_t align(uint32_t value, uint32_t alignment) {
 // vkCmdBindDescriptorSets2(): pBindDescriptorSetsInfo->pDynamicOffsets[0] is 63999872, which when added to the buffer descriptor's range (348) and offset (0) is greater than the size of the buffer (64000000) in descriptorSet #0 binding #0 descriptor[0].
 // The Vulkan spec states: For each dynamic uniform or storage buffer binding in pDescriptorSets, the sum of the effective offset and the range of the binding must be less than or equal to the size of the buffer (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-VkBindDescriptorSetsInfo-pDescriptorSets-01979)
 uint32_t RingBuffer::request(uint32_t size, uint32_t index, uint32_t alignment) {
+    ZoneScoped;
     uint32_t alignedHead = align(mHead, alignment);
     // LOG_TRACE("RingBuffer::request(size = {}, index = {}, alignment = {}); alignedHead = {}", size, index, alignment, alignedHead);
     if(!mAllocations.contains(index))

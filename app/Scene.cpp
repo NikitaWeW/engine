@@ -1,22 +1,22 @@
 #include "Scene.hpp"
-#include "Controller.hpp"
+#include "Camera.hpp"
 #include "ModelUtils.hpp"
 
-#include "engine/renderer/EngineRenderer.hpp"
+#include "engine/renderer/SceneRenderer.hpp"
 #include "engine/renderer/ResourceManager.hpp"
-#include "engine/scene/Animation.hpp"
-#include "engine/scene/Resources.hpp"
+#include "engine/renderer/UiRenderer.hpp"
+#include "engine/scene/Scene.hpp"
 
 #include <random>
 
 struct CycleAnimations { };
 
-static egn::Transform lookat(glm::vec3 pos, glm::vec3 center) {
+static egn::Transform3D lookat(glm::vec3 pos, glm::vec3 center) {
     auto dir = glm::normalize(center - pos);
     auto up = glm::abs(glm::dot(dir, { 0, 1, 0 })) > 0.999 ? glm::vec3{ 1, 0, 0 } : glm::vec3{ 0, 1, 0 };
     return { .position = pos, .orientation = glm::normalize(glm::quatLookAt(dir, up)) };
 }
-static egn::Transform lookdir(glm::vec3 pos, glm::vec3 dir) {
+static egn::Transform3D lookdir(glm::vec3 pos, glm::vec3 dir) {
     auto up = glm::abs(glm::dot(dir, { 0, 1, 0 })) > 0.999 ? glm::vec3{ 1, 0, 0 } : glm::vec3{ 0, 1, 0 };
     return { .position = pos, .orientation = glm::normalize(glm::quatLookAt(dir, up)) };
 }
@@ -40,10 +40,12 @@ static void assetGrid(egn::Registry &reg, std::vector<egn::Entity> const &props,
 
 void scene::TestScene::setupRenderer(egn::Registry &reg, egn::IRenderer **renderer, egn::vk::Device const &device) {
     mDevice = device;
-    mRenderer = std::make_unique<egn::EngineRenderer>(reg, mDevice);
+    mRenderer = std::make_unique<egn::SceneRenderer>(reg, mDevice);
     mRenderer->setCamera(mCamera);
 
     addCustomGraphics();
+
+    egn::addUiPass(mRenderer->builder(), "main_image");
 
     mRenderer->build();
     assert(mRenderer->getRenderGraph().valid());
@@ -65,16 +67,16 @@ void scene::TestScene::setup(egn::Registry &reg) {
     const glm::vec3 startPos(0, -4, 0);
     const glm::vec3 step(2, 0, 0);
     for(uint i = 0; i < props.size(); ++i) {
-        reg.create(egn::ModelInstance{ props[i] }, egn::Transform{ .position = startPos + static_cast<float>(i) * step });
+        reg.create(egn::ModelInstance{ props[i] }, egn::Transform3D{ .position = startPos + static_cast<float>(i) * step });
     }
 
     const auto cubes = loadModel(reg, "assets/models/deccer_cubes/SM_Deccer_Cubes_Textured_Complex.gltf", { });
     if(cubes) {
-        reg.create(egn::ModelInstance{ cubes }, egn::Transform{ .position = { -10, 0, 10 } });
+        reg.create(egn::ModelInstance{ cubes }, egn::Transform3D{ .position = { -10, 0, 10 } });
     }
 
     auto fox = loadModel(reg, "assets/models/fox.glb");
-    fox.emplace<egn::Transform>() = {
+    fox.emplace<egn::Transform3D>() = {
         .orientation = glm::quatLookAt(glm::vec3(0, 0, 1), glm::vec3(0, 1, 0)),
         .scale = glm::vec3(0.014f),
     };
@@ -87,7 +89,7 @@ void scene::TestScene::setup(egn::Registry &reg) {
 
     assert(reg.view<MainWindow>().smallSize() == 1);
     auto window = *reg.view<MainWindow>().begin();
-    mCamera = Controller::createCamera(window, { 0, 2, 4 }, { 0, 0, 0 });
+    mCamera = ControlledCamera::create(window, { 0, 2, 4 }, { 0, 0, 0 });
     mEventListener = reg.create<egn::WindowEventListener>();
     mEventListener.get<egn::WindowEventListener>().window = window;
 }
@@ -178,11 +180,12 @@ void scene::TestScene::cycleAnimations(egn::Registry &reg) {
     }
 }
 void scene::TestScene::update(egn::Registry &reg, float deltatime) {
+    ZoneScoped;
     mRuntime += deltatime;
 
     updateHotkeys(reg);
     cycleAnimations(reg);
-    mController.update(reg, deltatime);
+    ControlledCamera::update(reg, deltatime);
     PositionedCamera::update(reg);
 
     for(auto e : reg.view<egn::ModelInstance, egn::CurrentAnimation>()) {

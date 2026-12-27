@@ -1,6 +1,6 @@
 #pragma once
 #include <fstream>
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/ECS.hpp"
 #include "IFilesystem.hpp"
 
 namespace egn::fs {

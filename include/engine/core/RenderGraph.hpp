@@ -1,15 +1,20 @@
 #pragma once
 
-#include "engine/vk/vk.hpp"
-#include "engine/dsa/ECS.hpp"
+#include "engine/core/vk.hpp"
+#include "engine/core/ECS.hpp"
 
 namespace egn::rg {
 
 class RenderPassBuilder;
 class RenderGraph;
+
 using RenderPassSetupCallback_t = void(RenderPassBuilder &builder, void *userData);
-template <typename T> using RenderPassPostCompileCallback_t = void(T &passData, RenderGraph const &result, void *userData);
-template <typename T> using RenderPassRenderCallback_t = void(T &passData, VkCommandBuffer commandBuffer, void *userData);
+
+template <typename T> using RenderPassPostCompileCallbackData_t = void(RenderGraph const &result, T &passData, void *userData);
+template <typename T> using RenderPassRenderCallbackData_t = void(VkCommandBuffer commandBuffer, T &passData, void *userData);
+
+using RenderPassPostCompileCallback_t = void(RenderGraph const &result, void *userData);
+using RenderPassRenderCallback_t = void(VkCommandBuffer commandBuffer, void *userData);
 
 struct ResourceTraits {
     struct {
@@ -71,6 +76,7 @@ struct RenderGraphExternalResourceInfo {
     Entity eResource;
 };
 // Component
+// External resource don't have it.
 struct RenderGraphResource { };
 // Component, added to entities that were used by destroyed render graphs but themselves are not destroyed yet.
 // Adding this component to the resource allows new render graphs to use it instead of allocating new ones.
@@ -107,6 +113,7 @@ public:
     bool addResource(std::string const &name, RenderGraphResourceCreateInfo info);
     /// @brief Tells the builder that the @p name resource is actually @p target.
     /// Can be called multiple times. The alias source will be overriden.
+    /// Can also override the physical render graph resources.
     void addAliasResource(std::string const &name, std::string const &target);
 
     bool contains(std::string const &name) const;
@@ -139,8 +146,8 @@ public:
         return resource();
     }
 
-    void attachResourceRead(ResourceReadUsage const &resource);
-    void attachResourceWrite(ResourceUsage const &resource);
+    void addResourceRead(ResourceReadUsage const &resource);
+    void addResourceWrite(ResourceUsage const &resource);
     /// @brief Tells the builder that the pass must be executed only after passName.
     void addExplicitDependency(std::string_view passName);
 
@@ -159,6 +166,7 @@ public:
 
     virtual void const *data() const = 0;
     virtual void *data() = 0;
+    virtual size_t dataSize() = 0;
 
     virtual IRenderPassStorage *clone() = 0;
 };
@@ -166,16 +174,16 @@ template <typename T> class RenderPassStorage : public IRenderPassStorage {
 private:
     T mData;
     std::function<RenderPassSetupCallback_t> mSetupCallback;
-    std::function<RenderPassPostCompileCallback_t<T>> mPostCompileCallback;
-    std::function<RenderPassRenderCallback_t<T>> mRenderCallback;
+    std::function<RenderPassPostCompileCallbackData_t<T>> mPostCompileCallback;
+    std::function<RenderPassRenderCallbackData_t<T>> mRenderCallback;
 public:
     RenderPassStorage() = default;
     // clang-format off
     template<typename... Args>
     inline explicit RenderPassStorage(
         std::function<RenderPassSetupCallback_t>          setupCallback,
-        std::function<RenderPassPostCompileCallback_t<T>> postCompileCallback,
-        std::function<RenderPassRenderCallback_t<T>>      renderCallback,
+        std::function<RenderPassPostCompileCallbackData_t<T>> postCompileCallback,
+        std::function<RenderPassRenderCallbackData_t<T>>      renderCallback,
         Args...                                           args
     ):  mData(std::forward<Args>(args)...),
         mSetupCallback(setupCallback),
@@ -187,10 +195,10 @@ public:
         mSetupCallback(builder, data);
     }
     inline void postCompile(RenderGraph const &res, void *data) override {
-        mPostCompileCallback(mData, res, data);
+        mPostCompileCallback(res, mData, data);
     }
     inline void render(VkCommandBuffer cb, void *data) override {
-        mRenderCallback(mData, cb, data);
+        mRenderCallback(cb, mData, data);
     }
     inline IRenderPassStorage *clone() override {
         return new RenderPassStorage<T>(*this);
@@ -200,6 +208,48 @@ public:
     }
     inline void *data() override {
         return &mData;
+    }
+    inline size_t dataSize() override {
+        return sizeof(T);
+    }
+};
+template <> class RenderPassStorage<void> : public IRenderPassStorage {
+private:
+    std::function<RenderPassSetupCallback_t> mSetupCallback;
+    std::function<RenderPassPostCompileCallback_t> mPostCompileCallback;
+    std::function<RenderPassRenderCallback_t> mRenderCallback;
+public:
+    RenderPassStorage() = default;
+    // clang-format off
+    inline explicit RenderPassStorage(
+        std::function<RenderPassSetupCallback_t>       setupCallback,
+        std::function<RenderPassPostCompileCallback_t> postCompileCallback,
+        std::function<RenderPassRenderCallback_t>      renderCallback
+    ): mSetupCallback(setupCallback),
+       mPostCompileCallback(postCompileCallback),
+       mRenderCallback(renderCallback) {}
+    // clang-format on
+
+    inline void setup(RenderPassBuilder &builder, void *data) override {
+        mSetupCallback(builder, data);
+    }
+    inline void postCompile(RenderGraph const &res, void *data) override {
+        mPostCompileCallback(res, data);
+    }
+    inline void render(VkCommandBuffer cb, void *data) override {
+        mRenderCallback(cb, data);
+    }
+    inline IRenderPassStorage *clone() override {
+        return new RenderPassStorage(*this);
+    }
+    inline void const *data() const override {
+        return nullptr;
+    }
+    inline void *data() override {
+        return nullptr;
+    }
+    inline size_t dataSize() override {
+        return 0;
     }
 };
 
@@ -212,15 +262,19 @@ struct Barrier {
         uint32_t queueIndex = VK_QUEUE_FAMILY_IGNORED;
         VkAccessFlags2 access = VK_ACCESS_2_NONE;
         VkPipelineStageFlags2 stages = VK_PIPELINE_STAGE_2_NONE;
+
+        auto operator<=>(Scope const &) const = default;
+    };
+    struct Subrange {
+        VkImageSubresourceRange imageSubresourceRange = { };
+        VkDeviceSize bufferOffset = 0;
+        VkDeviceSize bufferSize = 0;
     };
 
     std::string resource;
     Scope src;
     Scope dst;
-
-    VkImageSubresourceRange subresourceRange;
-    VkDeviceSize offset;
-    VkDeviceSize size;
+    Subrange subrange;
 
     inline VkImageMemoryBarrier2 getImageBarrier(RestrictedEntity<vk::Image> eResource) const {
         auto const &image = eResource.get<vk::Image>();
@@ -235,7 +289,7 @@ struct Barrier {
             .srcQueueFamilyIndex = src.queueIndex,
             .dstQueueFamilyIndex = dst.queueIndex,
             .image = image.image,
-            .subresourceRange = subresourceRange,
+            .subresourceRange = subrange.imageSubresourceRange,
         };
     }
     inline VkBufferMemoryBarrier2 getBufferBarrier(RestrictedEntity<vk::Buffer> eResource) const {
@@ -249,8 +303,8 @@ struct Barrier {
             .srcQueueFamilyIndex = src.queueIndex,
             .dstQueueFamilyIndex = dst.queueIndex,
             .buffer = buffer.buffer,
-            .offset = offset,
-            .size = size,
+            .offset = subrange.bufferOffset,
+            .size = subrange.bufferSize,
         };
     }
 };
@@ -307,35 +361,55 @@ public:
     void clear();
 };
 
-struct ResourceInfo {
-    std::string name;
-
-    Entity eResource;
-    RenderGraphResourceCreateInfo ci;
+struct RenderGraphResourceUsage {
+    struct Read {
+        // Into the used vector
+        int32_t index = -1;
+        bool history = false;
+    };
+    struct Write {
+        int32_t index = -1;
+    };
 
     // Indices in the pass stack
     uint lifetimeBegin = std::numeric_limits<uint>::max();
     uint lifetimeEnd = 0;
 
+    // Sorted chronologically
+    std::vector<ResourceUsage> used;
+
+    std::vector<Read> read;
+    Write written;
+};
+struct RenderGraphResourceInfo {
+    std::string name;
+
+    uint32_t physicalResourceId = 0;
+    RenderGraphResourceCreateInfo ci;
+
     std::vector<std::string> aliased;
-    std::vector<ResourceReadUsage> read;
-    ResourceUsage written;
+    RenderGraphResourceUsage usage;
 };
 struct AliasResourceInfo {
     std::string name;
-    std::string target;
-    std::string realTarget;
+    std::string target; // May be another alias.
+    std::string realTarget; // Is definitely not an alias.
 
-    std::vector<ResourceReadUsage> read;
-    ResourceUsage written;
+    RenderGraphResourceUsage usage;
+};
+struct PhysicalResourceInfo {
+    uint32_t index = 0;
+    Entity resource;
+    // Without the aliases, sorted chronologically
+    std::vector<std::string> used;
 };
 
 /// @brief Executable render graph.
 class RenderGraph {
 private:
-    struct RenderGraphImpl *mImpl = nullptr;
+    struct _impl::RenderGraphImpl *mImpl = nullptr;
 public:
-    RenderGraph(RenderGraphImpl *data = nullptr); // data could be nullptr for invalid render graphs.
+    RenderGraph(_impl::RenderGraphImpl *data = nullptr); // data could be nullptr for invalid render graphs.
     RenderGraph(RenderGraph const &) = delete;
     RenderGraph &operator=(RenderGraph const &) = delete;
     RenderGraph(RenderGraph &&);
@@ -345,39 +419,42 @@ public:
     /// @brief Returns true of the render graph is valid.
     bool valid() const;
 
-    /// @brief Set the external resource.
-    /// Must be called for external resources that had invalid entities at creation time.
+    /// @brief Set the external resource's physical resource.
     /// Overrides the previous resource entity if called multiple times.
+    /// Automatically re-assigns physical resource id.
     bool setResource(std::string const &name, Entity eResource);
 
-    /// @brief Get the entity associated with the resource.
-    /// Multiple resources may have the same entity reused.
-    /// Returns an invalid entity if the resource is not found.
-    Entity getResource(std::string const &name) const;
-
-    enum class ResourceType { External, Image, Buffer, Alias };
-    /// @throws If the render graph does not contain the resource.
-    ResourceType getResourceType(std::string const &name) const;
-
-    /// @brief Get the names of the passes that read from the resource.
-    /// @throws If the render graph does not contain the resource.
-    std::vector<ResourceReadUsage> const &getResourceRead(std::string const &name) const;
-
-    /// @brief Get the name of the pass that write to the resource, empty if no write.
-    /// @throws If the render graph does not contain the resource.
-    ResourceUsage const &getResourceWrite(std::string const &name) const;
+    /// @brief Sets the resource behind all the aliased resources.
+    /// Overrides the previous resource entity if called multiple times.
+    /// Does not re-assign the physical resource id's.
+    bool setResource(uint32_t const &id, Entity eResource);
 
     /// @brief Returns all resources used by this render graph (not aliases).
-    std::unordered_map<std::string, ResourceInfo> const &getResources() const;
+    std::unordered_map<std::string, RenderGraphResourceInfo> const &getResources() const;
 
     /// @brief Returns all alias resources used by this render graph.
     std::unordered_map<std::string, AliasResourceInfo> const &getAliasResources() const;
+
+    /// @brief Returns all physical resources.
+    std::unordered_map<uint32_t, PhysicalResourceInfo> const &getPhysicalResources() const;
 
     /// @brief Get the render pass information.
     RenderPass const *getPass(std::string const &name) const;
 
     /// @brief Get the execution order of the passes
     std::vector<std::string> const &getPassStack() const;
+
+    /// @brief Helper for getting the physical resource by its alias
+    inline Entity getResource(std::string const &name) const {
+        uint32_t id = 0;
+        if(getAliasResources().contains(name)) {
+            id = getResources().at(getAliasResources().at(name).realTarget).physicalResourceId;
+        } else if(getResources().contains(name)) {
+            id = getResources().at(name).physicalResourceId;
+        }
+
+        return id ? getPhysicalResources().at(id).resource : INVALID_ENTITY;
+    }
 };
 
 /// @brief Duh.
@@ -402,14 +479,27 @@ inline RenderGraphBuilder::Pass makePass(
     std::string const &name, 
     VkQueueFlagBits queue, 
     std::function<RenderPassSetupCallback_t> setup,
-    std::function<RenderPassPostCompileCallback_t<Data_t>> post, 
-    std::function<RenderPassRenderCallback_t<Data_t>> render,
+    std::function<RenderPassPostCompileCallbackData_t<Data_t>> post, 
+    std::function<RenderPassRenderCallbackData_t<Data_t>> render,
     Args... args
 ) {
     return RenderGraphBuilder::Pass{ 
         .name = std::string(name),
         .queue = queue,
         .storage = std::unique_ptr<IRenderPassStorage>(new RenderPassStorage<Data_t>(setup, post, render, std::forward<Args>(args)...)), 
+    };
+}
+inline RenderGraphBuilder::Pass makePass(
+    std::string const &name, 
+    VkQueueFlagBits queue, 
+    std::function<RenderPassSetupCallback_t> setup,
+    std::function<RenderPassPostCompileCallback_t> post, 
+    std::function<RenderPassRenderCallback_t> render
+) {
+    return RenderGraphBuilder::Pass{ 
+        .name = std::string(name),
+        .queue = queue,
+        .storage = std::unique_ptr<IRenderPassStorage>(new RenderPassStorage<void>(setup, post, render)), 
     };
 }
 // clang-format on

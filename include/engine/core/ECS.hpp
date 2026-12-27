@@ -1,12 +1,11 @@
-// TODO: merge this into the engine
-
 #pragma once
 #include <cstdint>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <functional>
 #include <string_view>
-#include "Exception.hpp"
+#include "engine/dsa/Exception.hpp"
 #include "engine/dsa/Algorithm.hpp"
 
 namespace egn {
@@ -223,13 +222,28 @@ public:
     /// @copydoc ecs::registry::valid
     /// Also checks if the registry pointer is valid (not nullptr)
     /// Checks entity version.
-    bool valid() const;
+    constexpr bool valid() const;
 
     /// @brief Get the entity's debug name.
-    std::string_view name() const;
+    constexpr std::string_view name() const;
     /// @brief Set the entity's debug name.
     void name(std::string_view string);
+
+    Entity parent() const;
+    void parent(Entity e);
+    std::set<Entity> const &children() const;
+
+    // Returns the hash of the entity ids
+    size_t unique() const;
 };
+
+struct Hierarchy {
+    Entity parent;
+    // Trust me, this is the least complicated approach
+    // https://ajmmertens.medium.com/building-an-ecs-data-oriented-hierarchies-62fb2847d100
+    std::set<Entity> children;
+};
+struct RootNode { };
 
 /// Trivial entity wrapper
 struct EntityWrapper {
@@ -341,13 +355,11 @@ public:
     inline SparseSet(std::size_t capacity = 10, std::uint32_t pageSize = 64): ecs::sparse_set<T>(capacity, pageSize) {
     }
 
-    /// @brief Get a range of the dense data.
-    inline std::ranges::subrange<T *> range() {
-        return { this->pDense(), this->pDense() + this->size() };
+    inline T *front() {
+        return this->pDense();
     }
-    /// @copydoc range
-    inline std::ranges::subrange<T const *> range() const {
-        return { this->dense().data(), this->dense().data() + this->size() };
+    inline T *back() {
+        return this->dense().data() + this->size();
     }
 
     /// @copydoc ecs::sparse_set::get
@@ -401,23 +413,19 @@ template <typename Stream> inline Stream &operator<<(Stream &str, egn::Entity co
 }
 template <> struct std::hash<egn::Entity> {
     inline size_t operator()(egn::Entity const &e) const {
-        // clang-format off
-        return egn::hash_combine(
-            egn::hash_combine(
-                std::hash<ecs::entity>{ }(e.id()), 
-                std::hash<std::uintptr_t>{ }(reinterpret_cast<std::uintptr_t>(e.pReg()))
-            ), 
-            std::hash<ecs::version_t>{}(e.version())
-        );
-        // clang-format on
+        return e.unique();
     }
 };
 
 template <typename... Components_t> inline egn::Entity egn::Registry::create() {
-    return Entity{ this, getReg().create<Components_t...>() };
+    Entity e{ this, getReg().create<Components_t...>() };
+    e.parent(INVALID_ENTITY);
+    return e;
 }
 template <typename... Components_t> inline egn::Entity egn::Registry::create(Components_t &&...components) {
-    return Entity{ this, getReg().create(std::forward<Components_t>(components)...) };
+    Entity e{ this, getReg().create(std::forward<Components_t>(components)...) };
+    e.parent(INVALID_ENTITY);
+    return e;
 }
 inline void egn::Registry::destroy(Entity const &entity) {
     getReg().destroy(entity.id());
@@ -500,7 +508,9 @@ inline constexpr egn::Entity::operator EntityWrapper() {
     return wrap();
 }
 inline constexpr egn::Entity::Entity(Registry *reg, ecs::entity e): mReg(reg), mEntity(e) {
-    mVersion = this->reg()->version(mEntity);
+    if(mReg) {
+        mVersion = this->reg()->version(mEntity);
+    }
 }
 template <typename component_t, class... Args> inline component_t &egn::Entity::emplace(Args &&...args) {
     ECS_ASSERT(valid(), "Invalid entity!");
@@ -546,16 +556,65 @@ inline std::size_t egn::Entity::size() const {
 inline bool egn::Entity::empty() const {
     return size() == 0;
 }
-inline bool egn::Entity::valid() const {
+constexpr inline bool egn::Entity::valid() const {
     return pReg() && reg()->valid(id()) && reg()->version(id()) == mVersion;
 }
-inline std::string_view egn::Entity::name() const {
+constexpr inline std::string_view egn::Entity::name() const {
+    ECS_ASSERT(valid(), "Invalid entity!");
     if(valid() && contains<DebugName>()) {
         return get<DebugName>().name;
     }
     return "";
 }
 inline void egn::Entity::name(std::string_view string) {
-    if(valid())
+    ECS_ASSERT(valid(), "Invalid entity!");
+    if(valid()) {
         try_emplace<DebugName>().name = string;
+    }
+}
+inline egn::Entity egn::Entity::parent() const {
+    ECS_ASSERT(valid(), "Invalid entity!");
+    if(valid() && contains<Hierarchy>()) {
+        return get<Hierarchy>().parent;
+    }
+    return INVALID_ENTITY;
+}
+inline void egn::Entity::parent(Entity e) {
+    ECS_ASSERT(valid(), "Invalid entity!");
+    if(!valid()) {
+        return;
+    }
+
+    auto &hierarchy = try_emplace<Hierarchy>();
+    if(hierarchy.parent) {
+        hierarchy.parent.get<Hierarchy>().children.erase(*this);
+    }
+    if(e) {
+        e.try_emplace<Hierarchy>().children.insert(*this);
+        e.try_erase<RootNode>();
+    } else if(hierarchy.children.empty()) {
+        erase<Hierarchy>();
+    } else {
+        hierarchy.parent = INVALID_ENTITY;
+    }
+
+    if(!e) {
+        try_emplace<RootNode>();
+    }
+}
+inline std::set<egn::Entity> const &egn::Entity::children() const {
+    ECS_ASSERT(valid(), "Invalid entity!");
+    ECS_ASSERT(contains<Hierarchy>(), "Entity is not in the hierarchy!");
+    return get<Hierarchy>().children;
+}
+inline size_t egn::Entity::unique() const {
+    // clang-format off
+    return egn::hash_combine<size_t>(
+        egn::hash_combine<size_t>(
+            id(), 
+            version()
+        ), 
+        std::hash<std::uintptr_t>{ }(reinterpret_cast<std::uintptr_t>(pReg()))
+    );
+    // clang-format on
 }

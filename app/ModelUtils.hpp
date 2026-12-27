@@ -4,7 +4,7 @@
 #include <fstream>
 #include <filesystem>
 #include "engine/scene/Loaders.hpp"
-#include "engine/scene/Resources.hpp"
+#include "engine/scene/Scene.hpp"
 
 namespace scene {
 
@@ -25,16 +25,30 @@ inline std::unordered_set<std::string> getSmoothShadedModelPaths() {
     LOG_TRACE("Smoothly shading {}", res);
     return res;
 }
+inline std::string printFormat(egn::ImageFormat const &format) {
+    std::string type = "";
+    switch(format.type) {
+        case egn::ImageFormat::Type::SFLOAT: type = "SFLOAT"; break;
+        case egn::ImageFormat::Type::UFLOAT: type = "UFLOAT"; break;
+        case egn::ImageFormat::Type::SINT: type = "SINT"; break;
+        case egn::ImageFormat::Type::UINT: type = "UINT"; break;
+        case egn::ImageFormat::Type::SNORM: type = "SNORM"; break;
+        case egn::ImageFormat::Type::UNORM: type = "UNORM"; break;
+        case egn::ImageFormat::Type::SRGB: type = "SRGB"; break;
+    };
+    return fmt::format("R{}G{}B{}A{}_{}", format.packing.r, format.packing.g, format.packing.b, format.packing.a, type);
+}
 inline std::string printTexture(egn::Entity e) {
-    if(!e.valid() || !e.contains<egn::Texture2D>())
+    if(!e.valid() || !e.contains<egn::Texture>())
         return fmt::format("{}", e);
-    auto const &texture2D = e.get<egn::Texture2D>();
+    auto const &texture2D = e.get<egn::Texture>();
+    auto const &image = texture2D.image.get<egn::Image>();
     return fmt::format("{}, \"{:<30} {}x{}, {:>3} {} mips",
         e,
         texture2D.path + "\",",
-        texture2D.bitmap.size.x,
-        texture2D.bitmap.size.y,
-        (texture2D.srgb ? "srgb" : "not srgb"),
+        image.dimensions.width,
+        image.dimensions.height,
+        printFormat(image.format),
         texture2D.numMipLevels);
 }
 [[maybe_unused]] [[nodiscard]] inline std::string printModelData(egn::Entity e) {
@@ -85,7 +99,7 @@ inline std::string printTexture(egn::Entity e) {
     return ss.str();
 }
 inline egn::Entity loadTexture(egn::Registry &reg, std::string_view path, bool required = true, bool flip = false) {
-    static egn::TextureLoader loader(reg.getReg());
+    static egn::TextureLoader loader(reg);
 
     egn::TextureLoaderOptions options{
         .flip = flip,
@@ -105,7 +119,7 @@ inline egn::Entity loadTexture(egn::Registry &reg, std::string_view path, bool r
     return eTexture;
 }
 static egn::Entity loadModel(egn::Registry &reg, std::string_view path, std::optional<egn::Material::Textures> textures = { }, bool required = true) {
-    static egn::ModelLoader loader(reg.getReg());
+    static egn::ModelLoader loader(reg);
     static auto smoothPaths = getSmoothShadedModelPaths();
 
     egn::ModelLoaderOptions options{

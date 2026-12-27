@@ -1,6 +1,6 @@
-#include "engine/renderer/EngineRenderer.hpp"
-#include "engine/scene/Animation.hpp"
-#include "engine/scene/Camera.hpp"
+#include "engine/renderer/SceneRenderer.hpp"
+#include "engine/renderer/RenderUtils.hpp"
+#include "engine/scene/Scene.hpp"
 #include "engine/renderer/ResourceManager.hpp"
 
 constexpr bool ENABLE_BONE_DEBUG = false;
@@ -8,9 +8,9 @@ constexpr bool ENABLE_BONE_DEBUG = false;
 using namespace egn;
 
 struct gbuffer_data {
-    RestrictedEntity<vk::Pipeline> pipeline;
-    RestrictedEntity<vk::Shader> shader;
+    Entity pipeline;
 
+    // TODO: move this to separate pass.
     Entity debugBonePipeline;
     Entity debugBoneModel;
 
@@ -21,8 +21,7 @@ struct gbuffer_data {
     Entity depth;
 };
 struct lighting_data {
-    RestrictedEntity<vk::Pipeline> pipeline;
-    RestrictedEntity<vk::Shader> shader;
+    Entity pipeline;
 
     Entity output;
 };
@@ -34,9 +33,12 @@ struct swapchain_blit_data {
 // What a mess!
 struct egn::EngineRendererImpl {
     RenderGraphRenderer *renderGraph = nullptr;
-    VkCommandPool commandPool;
-    ResourceAllocator resourceAllocator;
     glm::uvec2 lastTargetDimensions{ 0 };
+    vk::Device device;
+    vk::RingBuffer uniformBuffer;
+    DescriptorManager descManager;
+    uint32_t lastImageCount = 0;
+    Entity images;
 
     PassData passData;
 };
@@ -60,16 +62,8 @@ static VkFormat getDepthFormat(VkPhysicalDevice dev) {
 
     return outFormat;
 }
-static VkCommandPool makeCommandPool(uint32_t index, VkDevice device) {
-    VkCommandPoolCreateInfo commandPoolCI{ .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-        .queueFamilyIndex = index };
-    VkCommandPool commandPool;
-    vkCreateCommandPool(device, &commandPoolCI, nullptr, &commandPool);
-    return commandPool;
-}
 static glm::mat4 getTransform(Entity e) {
-    return e.contains<egn::Transform>() ? e.get<egn::Transform>().getMat() : glm::mat4{ 1.0f };
+    return e.contains<egn::Transform3D>() ? e.get<egn::Transform3D>().getMat() : glm::mat4{ 1.0f };
 }
 
 static void setupGBufferPass(egn::rg::RenderPassBuilder &builder, void *pRenderer) {
@@ -104,19 +98,19 @@ static void setupGBufferPass(egn::rg::RenderPassBuilder &builder, void *pRendere
     });
     builder->addResource("gbuffer_render_depth", rg::RenderGraphImageCreateInfo {
         .imageInfo = { 
-            .format = renderer.depthFormat(),
+            .format = renderer.depthFormat,
             .view = { .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT }, 
         },
         .resizeToTarget = true, 
     });
 
-    builder.attachResourceWrite({"gbuffer_render_albedo", egn::COLOR_ATTACHMENT_TRAITS});
-    builder.attachResourceWrite({"gbuffer_render_position", egn::COLOR_ATTACHMENT_TRAITS});
-    builder.attachResourceWrite({"gbuffer_render_normal", egn::COLOR_ATTACHMENT_TRAITS});
-    builder.attachResourceWrite({"gbuffer_render_pbr", egn::COLOR_ATTACHMENT_TRAITS});
-    builder.attachResourceWrite({"gbuffer_render_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS});
+    builder.addResourceWrite({ "gbuffer_render_albedo", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_position", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_normal", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_pbr", egn::COLOR_ATTACHMENT_TRAITS });
+    builder.addResourceWrite({ "gbuffer_render_depth", egn::DEPTH_STENCIL_ATTACHMENT_TRAITS });
 
-    // Use these as inputs. 
+    // Use these as inputs.
     // New passes can override these aliases to add post processing to the gbuffer.
     builder->addAliasResource("gbuffer_albedo", "gbuffer_render_albedo");
     builder->addAliasResource("gbuffer_position", "gbuffer_render_position");
@@ -124,13 +118,10 @@ static void setupGBufferPass(egn::rg::RenderPassBuilder &builder, void *pRendere
     builder->addAliasResource("gbuffer_pbr", "gbuffer_render_pbr");
     builder->addAliasResource("gbuffer_depth", "gbuffer_render_depth");
 }
-static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph const &res, void *pRenderer) {
+static void compileGBufferPass(egn::rg::RenderGraph const &res, gbuffer_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
-    if(!passData.shader.valid()) {
-        egn::Entity e = renderer.reg().create();
-        e.emplace<vk::Shader>(makeShader(renderer.device().device, "deferred/gbuffer.glsl"));
-        vk::PipelineLayoutCreateInfo layoutCi{ .unsizedDescriptors = { { 0, 0 } } };
-        vk::GraphicsPipelineCreateInfo pipelineCi{
+    if(!passData.pipeline.valid()) {
+        passData.pipeline = makePipeline(*renderer.registry, renderer.device->device, "deferred/gbuffer.glsl", {
             .dynamicState = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR},
             .input = {
                 .bindings = {
@@ -138,10 +129,10 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
                     {1, sizeof(egn::Mesh::Geometry::Attributes), VK_VERTEX_INPUT_RATE_VERTEX},
                 },
                 .attributes = {
-                    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0}, // pos
-                    {1, 1, VK_FORMAT_R32G32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, uv)},
-                    {2, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, normal)},
-                    {3, 1, VK_FORMAT_R32G32B32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, tangent)},
+                    {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    0}, // pos
+                    {1, 1, VK_FORMAT_R32G32_SFLOAT,       offsetof(egn::Mesh::Geometry::Attributes, uv)},
+                    {2, 1, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, normal)},
+                    {3, 1, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(egn::Mesh::Geometry::Attributes, tangent)},
                     {4, 1, VK_FORMAT_R32G32B32A32_SINT,   offsetof(egn::Mesh::Geometry::Attributes, boneIDs)},
                     {5, 1, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(egn::Mesh::Geometry::Attributes, weights)},
                 },
@@ -149,7 +140,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .attachments = {
                 //        albedo                    position                  normal                         pbr
                 .color = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM},
-                .depth = renderer.depthFormat(),
+                .depth = renderer.depthFormat,
             },
             .depthStencil = {
                 .depthTestEnable = true, 
@@ -162,21 +153,17 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .blending = {
                 .attachments = { ALPHA_BLENDING },
             }
-        };
-        passData.shader = e;
-        e.emplace<vk::Pipeline>(vk::makePipeline(*passData.shader, layoutCi, pipelineCi));
-        passData.pipeline = e;
-        e.name("gbuffer_pipeline");
-        vk::allocateDescriptors(passData.pipeline.getc());
+        }, { 
+            .unsizedDescriptors = { { 0, 0 } }, 
+            .descriptorBindingFlags = {{{0, 0}, VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT}}, 
+            .descriptorSetFlags = {{0, VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT}},
+        });
     }
 
     if(ENABLE_BONE_DEBUG && !passData.debugBonePipeline.valid()) {
-        ModelLoader loader(renderer.reg().getReg());
-        passData.debugBoneModel = Entity(&renderer.reg(), loader.loadFromFile("assets/models/vector.glb"));
-        passData.debugBonePipeline = renderer.reg().create();
-        passData.debugBonePipeline.emplace<vk::Shader>(makeShader(renderer.device().device, "DebugBone.glsl"));
-        vk::PipelineLayoutCreateInfo layoutCi{ .unsizedDescriptors = { { 0, 0 } } };
-        vk::GraphicsPipelineCreateInfo pipelineCi{
+        ModelLoader loader(*renderer.registry);
+        passData.debugBoneModel = Entity(renderer.registry, loader.loadFromFile("assets/models/vector.glb"));
+        passData.debugBonePipeline = makePipeline(*renderer.registry, renderer.device->device, "DebugBone.glsl", {
             .dynamicState = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR},
             .input = {
                 .bindings = {
@@ -191,7 +178,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .attachments = {
                 //        albedo                    position                  normal                         pbr
                 .color = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM},
-                .depth = renderer.depthFormat(),
+                .depth = renderer.depthFormat,
             },
             .depthStencil = {
                 .depthTestEnable = false, 
@@ -204,14 +191,21 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
             .blending = {
                 .attachments = { ALPHA_BLENDING },
             }
-        };
-        passData.debugBonePipeline.emplace<vk::Pipeline>(vk::makePipeline(passData.debugBonePipeline.get<vk::Shader>(), layoutCi, pipelineCi));
-        passData.debugBonePipeline.name("gbuffer_pipeline");
-        vk::allocateDescriptors(passData.debugBonePipeline.get<vk::Pipeline>());
+        });
     }
 
-    assert(passData.shader.valid() && passData.shader->valid);
-    assert(passData.pipeline.valid() && passData.pipeline->valid);
+    assert(passData.pipeline.valid());
+
+    if(renderer.images) {
+        renderer.descManager->emplace({
+            .dstPipeline = passData.pipeline,
+            .dstSet = 0,
+            .dstBinding = 0,
+            .dstFrame = 0,
+            .imageInfo = renderer.images.get<ResourceAllocator::ProcessedImages>().imageInfos,
+        });
+        LOG_VAR(renderer.images.get<ResourceAllocator::ProcessedImages>().images.size());
+    }
 
     passData.albedo = res.getResource("gbuffer_render_albedo");
     passData.position = res.getResource("gbuffer_render_position");
@@ -219,7 +213,7 @@ static void compileGBufferPass(gbuffer_data &passData, egn::rg::RenderGraph cons
     passData.pbr = res.getResource("gbuffer_render_pbr");
     passData.depth = res.getResource("gbuffer_render_depth");
 }
-static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRenderer) {
+static void runGBufferPass(VkCommandBuffer cb, gbuffer_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
 
     auto const &albedo = passData.albedo.get<vk::Image>();
@@ -228,7 +222,7 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
     auto const &pbr = passData.pbr.get<vk::Image>();
     auto const &depth = passData.depth.get<vk::Image>();
 
-    auto const &pipeline = passData.pipeline.getc();
+    auto const &pipeline = passData.pipeline.get<vk::Pipeline>();
 
     VkExtent2D extent = { passData.position.get<vk::Image>().createInfo.image.dimensions.width,
         passData.position.get<vk::Image>().createInfo.image.dimensions.height };
@@ -290,19 +284,10 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
 
     vkCmdBeginRendering(cb, &renderingInfo);
 
-    VkViewport vp{
-        .x = 0,
-        .y = 0,
-        .width = static_cast<float>(extent.width),
-        .height = static_cast<float>(extent.height),
-        .minDepth = 0.0f,
-        .maxDepth = 1.0f,
-    };
+    auto const &camera = renderer.camera.get<egn::Camera3D>();
+    VkViewport vp = getViewport(camera);
+    VkRect2D scissor = getScissor(camera);
     vkCmdSetViewport(cb, 0, 1, &vp);
-    VkRect2D scissor{
-        .offset = { 0, 0 },
-        .extent{ .width = extent.width, .height = extent.height },
-    };
     vkCmdSetScissor(cb, 0, 1, &scissor);
 
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
@@ -323,12 +308,12 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
     std::map<std::pair<egn::Entity, uint>, std::vector<ModelData>> instanceData;
 
     UniformBuffer uBufferData{
-        .projMat = renderer.camera().get<Camera>().projMat,
-        .viewMat = renderer.camera().get<Camera>().viewMat,
+        .projMat = camera.projMat,
+        .viewMat = camera.viewMat,
     };
-    VkDeviceAddress uniformBufferAddress = pushUniform(renderer.uniformBuffer(), uBufferData, renderer.frameIndex(), 16);
+    VkDeviceAddress uniformBufferAddress = pushUniform(*renderer.uniformBuffer, uBufferData, renderer.frameIndex, 16);
 
-    for(auto eInstance : renderer.reg().view<egn::ModelInstance>()) {
+    for(auto eInstance : renderer.registry->view<egn::ModelInstance>()) {
         auto const &instance = eInstance.get<egn::ModelInstance>();
         if(!instance.eModel.valid()) {
             LOG_ERROR("Model instance e has invalid eModel {}", eInstance, instance.eModel);
@@ -349,7 +334,7 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
             modelData.normMat = glm::transpose(glm::inverse(glm::mat3(modelData.modelMat)));
             modelData.material = mesh.material;
             if(eInstance.contains<CurrentAnimation>()) {
-                modelData.boneData = pushUniform(renderer.uniformBuffer(), eInstance.get<CurrentAnimation>().boneMatrices, renderer.frameIndex(), 16);
+                modelData.boneData = pushUniform(*renderer.uniformBuffer, eInstance.get<CurrentAnimation>().boneMatrices, renderer.frameIndex, 16);
                 modelData.animated = true;
             }
         }
@@ -369,10 +354,10 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
             VkDeviceAddress instanceData;
         } pushConstants;
         pushConstants.uBuffer = uniformBufferAddress;
-        pushConstants.instanceData = pushUniform(renderer.uniformBuffer(), data, renderer.frameIndex(), 16);
+        pushConstants.instanceData = pushUniform(*renderer.uniformBuffer, data, renderer.frameIndex, 16);
 
         vkCmdPushConstants(cb,
-            passData.pipeline->layout.layout,
+            pipeline.layout.layout,
             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             0,
             sizeof(pushConstants),
@@ -386,9 +371,10 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
         auto &meh = passData.debugBoneModel.get<VulkanModel>().meshes[0];
 
         std::vector<glm::mat4> bones;
-        for(auto e : renderer.reg().view<ModelInstance, CurrentAnimation>()) {
+        for(auto e : renderer.registry->view<ModelInstance, CurrentAnimation>()) {
             for(auto const &bone : e.get<CurrentAnimation>().boneMatrices) {
-                bones.emplace_back(bone * getTransform(e) * getTransform(e.get<ModelInstance>().eModel) * glm::inverse(getTransform(e.get<ModelInstance>().eModel)));
+                bones.emplace_back(bone * getTransform(e) * getTransform(e.get<ModelInstance>().eModel) *
+                                   glm::inverse(getTransform(e.get<ModelInstance>().eModel)));
             }
         }
 
@@ -399,10 +385,10 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
             VkDeviceAddress uBuffer;
         } pushConstants;
         pushConstants.uBuffer = uniformBufferAddress;
-        pushConstants.boneData = pushUniform(renderer.uniformBuffer(), bones, renderer.frameIndex(), 16);
+        pushConstants.boneData = pushUniform(*renderer.uniformBuffer, bones, renderer.frameIndex, 16);
 
         vkCmdPushConstants(cb,
-            passData.pipeline->layout.layout,
+            pipeline.layout.layout,
             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
             0,
             sizeof(pushConstants),
@@ -421,40 +407,32 @@ static void runGBufferPass(gbuffer_data &passData, VkCommandBuffer cb, void *pRe
 
 static void setupLightingPass(egn::rg::RenderPassBuilder &builder, void *) {
     builder->addResource("lighting_out", MAIN_IMAGE_INFO);
-    builder.attachResourceRead({"gbuffer_albedo", SHADER_COLOR_READ_TRAITS});
-    builder.attachResourceRead({"gbuffer_position", SHADER_COLOR_READ_TRAITS});
-    builder.attachResourceRead({"gbuffer_normal", SHADER_COLOR_READ_TRAITS});
-    builder.attachResourceRead({"gbuffer_pbr", SHADER_COLOR_READ_TRAITS});
-    builder.attachResourceWrite({"lighting_out", COLOR_ATTACHMENT_TRAITS});
+    builder.addResourceRead({ "gbuffer_albedo", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_position", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_normal", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceRead({ "gbuffer_pbr", SHADER_COLOR_READ_TRAITS });
+    builder.addResourceWrite({ "lighting_out", COLOR_ATTACHMENT_TRAITS });
 
     builder->addAliasResource("main_image", "lighting_out");
 }
-static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const &res, void *pRenderer) {
+static void compileLightingPass(egn::rg::RenderGraph const &res, lighting_data &data, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
 
-    if(!data.shader.valid()) {
-        auto e = renderer.reg().create();
-        e.emplace<vk::Shader>(makeShader(renderer.device().device, "deferred/lighting.slang"));
-        vk::PipelineLayoutCreateInfo layoutCi{
-            .dynamicDescriptors = { { .set = 1, .binding = 0 } },
-        };
-        vk::GraphicsPipelineCreateInfo pipelineCi{
+    if(!data.pipeline.valid()) {
+        data.pipeline = makePipeline(*renderer.registry, renderer.device->device, "deferred/lighting.slang", {
             .dynamicState = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR },
             .attachments = {
                 .color = { egn::MAIN_IMAGE_INFO.imageInfo.format },
-                .depth = renderer.depthFormat(),
+                .depth = renderer.depthFormat,
             },
             .blending = {
                 .attachments = {NO_BLENDING},
             },
-        };
-        data.shader = e;
-        e.emplace<vk::Pipeline>(vk::makePipeline(data.shader.get<vk::Shader>(), layoutCi, pipelineCi));
-        data.pipeline = e;
-        e.name("lighting_pipeline");
-        vk::allocateDescriptors(data.pipeline.getc());
+        }, {
+            .dynamicDescriptors = { { .set = 1, .binding = 0 } },
+        });
 
-        renderer.descManager().emplace({
+        renderer.descManager->emplace({
             .dstPipeline = data.pipeline,
             .dstSet = 0,
             .dstBinding = 0,
@@ -464,7 +442,7 @@ static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const 
                 .layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             } },
         });
-        renderer.descManager().emplace({
+        renderer.descManager->emplace({
             .dstPipeline = data.pipeline,
             .dstSet = 0,
             .dstBinding = 1,
@@ -474,7 +452,7 @@ static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const 
                 .layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             } },
         });
-        renderer.descManager().emplace({
+        renderer.descManager->emplace({
             .dstPipeline = data.pipeline,
             .dstSet = 0,
             .dstBinding = 2,
@@ -484,7 +462,7 @@ static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const 
                 .layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             } },
         });
-        renderer.descManager().emplace({
+        renderer.descManager->emplace({
             .dstPipeline = data.pipeline,
             .dstSet = 0,
             .dstBinding = 3,
@@ -495,14 +473,13 @@ static void compileLightingPass(lighting_data &data, egn::rg::RenderGraph const 
             } },
         });
     }
-    assert(data.shader.valid() && data.shader.get<vk::Shader>().valid);
-    assert(data.pipeline.valid() && data.pipeline.get<vk::Pipeline>().valid);
+    assert(data.pipeline.valid());
 
     data.output = res.getResource("lighting_out");
 }
-static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *pRenderer) {
+static void runLightingPass(VkCommandBuffer cb, lighting_data &passData, void *pRenderer) {
     PassData &renderer = *static_cast<PassData *>(pRenderer);
-    auto const &pipeline = passData.pipeline.getc();
+    auto const &pipeline = passData.pipeline.get<vk::Pipeline>();
 
     VkExtent2D extent = { passData.output.get<vk::Image>().createInfo.image.dimensions.width,
         passData.output.get<vk::Image>().createInfo.image.dimensions.height };
@@ -530,19 +507,10 @@ static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *p
 
     vkCmdBeginRendering(cb, &renderingInfo);
 
-    VkViewport vp{
-        .x = 0,
-        .y = 0,
-        .width = static_cast<float>(extent.width),
-        .height = static_cast<float>(extent.height),
-        .minDepth = 0.0f,
-        .maxDepth = 1.0f,
-    };
+    auto const &camera = renderer.camera.get<egn::Camera3D>();
+    VkViewport vp = getViewport(camera);
+    VkRect2D scissor = getScissor(camera);
     vkCmdSetViewport(cb, 0, 1, &vp);
-    VkRect2D scissor{
-        .offset = { 0, 0 },
-        .extent{ .width = extent.width, .height = extent.height },
-    };
     vkCmdSetScissor(cb, 0, 1, &scissor);
 
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.pipeline);
@@ -553,12 +521,12 @@ static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *p
         glm::mat4 projMat;
         glm::mat4 viewMat;
     } pushConstants{
-        .projMat = glm::inverse(renderer.camera().get<Camera>().projMat),
-        .viewMat = glm::inverse(renderer.camera().get<Camera>().viewMat),
+        .projMat = glm::inverse(camera.projMat),
+        .viewMat = glm::inverse(camera.viewMat),
     };
 
     vkCmdPushConstants(cb,
-        passData.pipeline->layout.layout,
+        pipeline.layout.layout,
         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
         0,
         sizeof(pushConstants),
@@ -570,14 +538,14 @@ static void runLightingPass(lighting_data &passData, VkCommandBuffer cb, void *p
 }
 
 static void setupBlitPass(egn::rg::RenderPassBuilder &builder, void *) {
-    builder.attachResourceRead({"main_image", TRANSFER_SRC_TRAITS});
-    builder.attachResourceWrite({"target", TRANSFER_DST_TRAITS});
+    builder.addResourceRead({ "main_image", TRANSFER_SRC_TRAITS });
+    builder.addResourceWrite({ "target", TRANSFER_DST_TRAITS });
 }
-static void compileBlitPass(swapchain_blit_data &passData, egn::rg::RenderGraph const &res, void *) {
+static void compileBlitPass(egn::rg::RenderGraph const &res, swapchain_blit_data &passData, void *) {
     passData.target = res.getResource("target");
     passData.src = res.getResource("main_image");
 }
-static void runBlitPass(swapchain_blit_data &passData, VkCommandBuffer cb, void *) {
+static void runBlitPass(VkCommandBuffer cb, swapchain_blit_data &passData, void *) {
     assert(passData.target);
     auto const &src = passData.src.get<vk::Image>();
     auto const &dst = passData.target.get<vk::Image>();
@@ -618,59 +586,36 @@ static void runBlitPass(swapchain_blit_data &passData, VkCommandBuffer cb, void 
         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 }
 
-static void updateResourceAllocator(EngineRendererImpl &renderer, Registry &reg) {
-    renderer.resourceAllocator.begin();
-    for(auto eTexture : reg.view<egn::Texture2D>(egn::exclude<vk::Image>{ })) {
-        renderer.resourceAllocator.processImage(eTexture);
-    }
-    for(auto eTexture : reg.view<egn::Model>(egn::exclude<egn::VulkanModel>{ })) {
-        renderer.resourceAllocator.processModel(eTexture);
-    }
-    bool updateImages = renderer.resourceAllocator.end();
-
-    if(updateImages) {
-        auto images = renderer.resourceAllocator.getProcessedImages();
-        std::vector<egn::ImageDescriptorWrite> imageInfos;
-        imageInfos.reserve(images.size());
-        for(auto eImage : images) {
-            imageInfos.emplace_back(eImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }
-
-        renderer.passData.descManager().emplace({
-            .dstPipeline = static_cast<gbuffer_data const *>(renderer.renderGraph->getRenderGraph().getPass("gbuffer")->storage->data())->pipeline,
-            .dstSet = 0,
-            .dstBinding = 0,
-            .dstFrame = 0,
-            .imageInfo = imageInfos,
-        });
-    }
-}
-
-egn::EngineRenderer::EngineRenderer(Registry &reg, vk::Device const &device) {
+egn::SceneRenderer::SceneRenderer(Registry &reg, vk::Device const &device) {
     mImpl = new EngineRendererImpl();
 
-    mImpl->passData.mDevice = device;
-    mImpl->passData.mReg = &reg;
+    mImpl->device = device;
+    mImpl->passData.device = &mImpl->device;
+    mImpl->passData.registry = &reg;
     vk::AllocationCreateInfo const ALLOCATION_INFO{
-        .device = device.device,
-        .physicalDevice = device.physicalDevice,
-        .allocator = device.vma,
-        .sharingMode = device.queueFamilies.uniqueFamilies.size() == 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT,
+        .device = mImpl->device.device,
+        .physicalDevice = mImpl->device.physicalDevice,
+        .allocator = mImpl->device.vma,
+        .sharingMode = mImpl->device.queueFamilies.uniqueFamilies.size() == 1 ? VK_SHARING_MODE_EXCLUSIVE : VK_SHARING_MODE_CONCURRENT,
     };
 
     // clang-format off
-    mImpl->passData.uniformBuffer() = vk::RingBuffer(reg, {
+    mImpl->uniformBuffer = vk::RingBuffer(reg, {
         .usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
         .allocInfo = ALLOCATION_INFO,
-        .size = static_cast<uint32_t>(64 * 1e6), // 64MB
+        .size = static_cast<uint32_t>(32 * 1e6), // 64MB
         .map = true,
-        .name = "uniform_buffer",
+        .name = "scene_uniform_buffer",
     });
     // clang-format on
+    mImpl->passData.uniformBuffer = &mImpl->uniformBuffer;
 
-    mImpl->commandPool = makeCommandPool(device.queueFamilies.indices.at(VK_QUEUE_GRAPHICS_BIT), device.device);
-    mImpl->passData.mDepthFormat = getDepthFormat(device.physicalDevice);
-    mImpl->resourceAllocator = ResourceAllocator(ALLOCATION_INFO, mImpl->commandPool, device.queueFamilies.getQueue(VK_QUEUE_GRAPHICS_BIT));
+    mImpl->descManager = DescriptorManager();
+    mImpl->passData.descManager = &mImpl->descManager;
+
+    assert(reg.view<ResourceAllocator::ProcessedImages>().smallSize() == 1);
+    mImpl->images = *reg.view<ResourceAllocator::ProcessedImages>().begin();
+    mImpl->passData.depthFormat = getDepthFormat(device.physicalDevice);
 
     builder().setAllocInfo(ALLOCATION_INFO, reg);
     builder().setQueueFamilies(device.queueFamilies);
@@ -683,27 +628,27 @@ egn::EngineRenderer::EngineRenderer(Registry &reg, vk::Device const &device) {
     setData(&mImpl->passData);
     mImpl->renderGraph = this;
 }
-egn::EngineRenderer::EngineRenderer(EngineRenderer &&o) {
+egn::SceneRenderer::SceneRenderer(SceneRenderer &&o) {
     operator=(std::move(o));
 }
-egn::EngineRenderer &egn::EngineRenderer::operator=(EngineRenderer &&o) {
+egn::SceneRenderer &egn::SceneRenderer::operator=(SceneRenderer &&o) {
     std::swap(mImpl, o.mImpl);
     mImpl->renderGraph = this;
     setData(&mImpl->passData);
     return *this;
 }
-egn::EngineRenderer::~EngineRenderer() {
+egn::SceneRenderer::~SceneRenderer() {
     if(mImpl) {
-        vkDestroyCommandPool(mImpl->passData.device().device, mImpl->commandPool, nullptr);
         delete mImpl;
     }
 }
 
-void egn::EngineRenderer::setCamera(RestrictedEntity<Camera> camera) {
-    mImpl->passData.mCamera = camera;
+void egn::SceneRenderer::setCamera(RestrictedEntity<Camera3D> camera) {
+    mImpl->passData.camera = camera;
 }
 
 static void resizeRenderGraph(rg::RenderGraph const &renderGraph, Entity target) {
+    ZoneScoped;
     std::unordered_set<Entity> toResize;
     for(auto const &passName : renderGraph.getPassStack()) {
         auto pass = renderGraph.getPass(passName);
@@ -770,34 +715,32 @@ static void resizeRenderGraph(rg::RenderGraph const &renderGraph, Entity target)
         e.try_emplace<ResourceDirty>();
     }
 }
-void egn::EngineRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frameIndex) {
+void egn::SceneRenderer::preFrame(RestrictedEntity<vk::Image> target, uint frameIndex, float dt) {
+    ZoneScoped;
     assert(getRenderGraph().valid() && "Forgot to build?");
-    RenderGraphRenderer::preFrame(target, frameIndex);
+    mImpl->passData.images = mImpl->images.get<ResourceAllocator::ProcessedImages>().images.size() == mImpl->lastImageCount ? INVALID_ENTITY :
+                                                                                                                              mImpl->images;
+    RenderGraphRenderer::preFrame(target, frameIndex, dt);
 
-    auto &reg = *mImpl->passData.mReg;
+    auto &reg = *mImpl->passData.registry;
+    mImpl->passData.frameIndex = frameIndex;
+    mImpl->passData.deltatime = dt;
 
     if(mImpl->lastTargetDimensions != glm::uvec2(target->createInfo.image.dimensions.width, target->createInfo.image.dimensions.height)) {
         resizeRenderGraph(getRenderGraph(), target);
     }
 
-    updateResourceAllocator(*mImpl, reg);
-
     if(std::ranges::distance(reg.view<egn::ResourceDirty>()))
-        LOG_TRACE("{} resources are dirty! {}",
-            std::ranges::distance(reg.view<egn::ResourceDirty>()),
-            reg.view<egn::ResourceDirty>());
+        LOG_TRACE("{} resources are dirty! {}", std::ranges::distance(reg.view<egn::ResourceDirty>()), reg.view<egn::ResourceDirty>());
 
-    mImpl->passData.uniformBuffer().free(frameIndex);
+    mImpl->passData.uniformBuffer->free(frameIndex);
 
     // Only one frame in descriptor sets (currently).
-    mImpl->passData.descManager().update(0 /* frameIndex */);
-
-    // Clean up dirty resources that don't have any descriptors.
-    for(auto e : reg.view<ResourceDirty>(exclude<rg::ResourceUsage>())) {
-        e.erase<ResourceDirty>();
-    }
+    mImpl->passData.descManager->update(0 /* frameIndex */);
 }
 // A BACKWARDS 360?!? No- NO, HOW IS THIS POSSIBLE!???
-void egn::EngineRenderer::render(CommandBuffers &commandBuffers) {
+void egn::SceneRenderer::render(CommandBuffers &commandBuffers) {
+    ZoneScoped;
     RenderGraphRenderer::render(commandBuffers);
+    mImpl->lastImageCount = mImpl->images.get<ResourceAllocator::ProcessedImages>().images.size();
 }

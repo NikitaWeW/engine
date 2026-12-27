@@ -1,138 +1,207 @@
 #include "engine/renderer/ResourceManager.hpp"
+#include "engine/renderer/SceneRenderer.hpp"
+#include "engine/renderer/RenderUtils.hpp"
 
 using namespace egn;
 
-template <typename T> static VkFormat getBitmapFormat(Bitmap<T> const &bmp, bool srgb) {
-    if constexpr(std::is_same_v<T, uint8_t>) {
-        switch(bmp.numComponents) {
-            case 1: return srgb ? VK_FORMAT_R8_SRGB : VK_FORMAT_R8_UNORM;
-            case 2: return srgb ? VK_FORMAT_R8G8_SRGB : VK_FORMAT_R8G8_UNORM;
-            case 3: return srgb ? VK_FORMAT_R8G8B8_SRGB : VK_FORMAT_R8G8B8_UNORM;
-            case 4: return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-        }
-    } else if constexpr(std::is_same_v<T, uint16_t>) {
-        switch(bmp.numComponents) {
-            case 1: return VK_FORMAT_R16_UNORM;
-            case 2: return VK_FORMAT_R16G16_UNORM;
-            case 3: return VK_FORMAT_R16G16B16_UNORM;
-            case 4: return VK_FORMAT_R16G16B16A16_UNORM;
-        }
-    } else if constexpr(std::is_same_v<T, uint32_t>) {
-        switch(bmp.numComponents) {
-            case 1: return VK_FORMAT_R32_UINT;
-            case 2: return VK_FORMAT_R32G32_UINT;
-            case 3: return VK_FORMAT_R32G32B32_UINT;
-            case 4: return VK_FORMAT_R32G32B32A32_UINT;
-        }
-    } else if constexpr(std::is_same_v<T, float>) {
-        switch(bmp.numComponents) {
-            case 1: return VK_FORMAT_R32_SFLOAT;
-            case 2: return VK_FORMAT_R32G32_SFLOAT;
-            case 3: return VK_FORMAT_R32G32B32_SFLOAT;
-            case 4: return VK_FORMAT_R32G32B32A32_SFLOAT;
-        }
-    } else if constexpr(std::is_same_v<T, double>) {
-        switch(bmp.numComponents) {
-            case 1: return VK_FORMAT_R64_SFLOAT;
-            case 2: return VK_FORMAT_R64G64_SFLOAT;
-            case 3: return VK_FORMAT_R64G64B64_SFLOAT;
-            case 4: return VK_FORMAT_R64G64B64A64_SFLOAT;
+Entity egn::makePipeline(Registry &reg, VkDevice device, std::string_view shaderPath, vk::GraphicsPipelineCreateInfo const &ci,
+    vk::PipelineLayoutCreateInfo layout, ShaderType shaderType) {
+    if(shaderType == ShaderType::Auto) {
+        auto ext = shaderPath.substr(shaderPath.find_last_of('.'));
+        if(ext == ".glsl") {
+            shaderType = ShaderType::Glsl;
+        } else if(ext == ".slang") {
+            shaderType = ShaderType::Slang;
+        } else {
+            LOG_ERROR("Could not deduce shader type for extension \"{}\" in \"{}\"", ext, shaderPath);
+            return { };
         }
     }
-
-    LOG_ERROR("Unsupported Bitmap format");
-    return VK_FORMAT_UNDEFINED;
-}
-static VkFence createFence(VkDevice dev) {
-    VkFence fence = nullptr;
-    VkFenceCreateInfo fenceCI{
-        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+    vk::ShaderCreateInfo shaderCI{
+        .backend = shaderType == ShaderType::Glsl ? vk::ShaderBackend::GLSL : vk::ShaderBackend::SLANG,
+        .src = "shaders/" + std::string(shaderPath),
+        .bin = "shaders-bin/" + std::string(shaderPath),
+        .device = device,
+        .includeDirs = { "shaders" },
+        .systemIncludeDirs = { "shaders/lib" },
+        .definitions = { },
+        .debugInfo = true,
     };
-    CHECK_VK_RES(vkCreateFence(dev, &fenceCI, nullptr, &fence));
-    return fence;
+
+    auto e = reg.create();
+    e.emplace<vk::Shader>(vk::makeShader(shaderCI));
+    if(!e.get<vk::Shader>().valid) {
+        LOG_ERROR("Failed to create shader!");
+        e.destroy();
+        return INVALID_ENTITY;
+    }
+    e.emplace<vk::Pipeline>(vk::makePipeline(e.get<vk::Shader>(), layout, ci));
+    if(!e.get<vk::Pipeline>().valid) {
+        LOG_ERROR("Failed to create pipeline!");
+        vk::destroy(e.get<vk::Shader>());
+        e.destroy();
+        return INVALID_ENTITY;
+    }
+    vk::allocateDescriptors(e.get<vk::Pipeline>());
+    e.name(shaderPath);
+    return e;
 }
 
-ResourceAllocator::ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, VkCommandPool commandPool, VkQueue queue) {
-    mAllocInfo = allocInfo;
+constexpr VkFormat egn::toVkFormat(ImageFormat const &format) noexcept {
+    using Type = ImageFormat::Type;
+    using Swiz = ImageFormat::ComponentSwizzle;
 
-    VkCommandBufferAllocateInfo commandBufferAllocInfo{
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = commandPool,
-        .commandBufferCount = 1,
+    constexpr auto packKey = [](unsigned r, unsigned g, unsigned b, unsigned a, Type t) constexpr -> uint64_t {
+        return (static_cast<uint64_t>(r & 0xFF) << 32) | (static_cast<uint64_t>(g & 0xFF) << 24) | (static_cast<uint64_t>(b & 0xFF) << 16) |
+               (static_cast<uint64_t>(a & 0xFF) << 8) | static_cast<uint64_t>(t);
     };
-    CHECK_VK_RES(vkAllocateCommandBuffers(mAllocInfo.device, &commandBufferAllocInfo, &mCommandBuffer));
-    mFence = createFence(mAllocInfo.device);
-    mQueue = queue;
-}
-ResourceAllocator::ResourceAllocator(ResourceAllocator &&o) {
-    operator=(std::move(o));
-}
-ResourceAllocator &ResourceAllocator::operator=(ResourceAllocator &&o) {
-    std::swap(mAllocInfo, o.mAllocInfo);
-    std::swap(mCommandBuffer, o.mCommandBuffer);
-    std::swap(mFence, o.mFence);
-    std::swap(mQueue, o.mQueue);
-    std::swap(mProcessedImages, o.mProcessedImages);
-    std::swap(mProcessedCount, o.mProcessedCount);
-    o.mFence = nullptr;
-    return *this;
-}
-ResourceAllocator::~ResourceAllocator() {
-    if(mFence && mAllocInfo.device) {
-        vkDestroyFence(mAllocInfo.device, mFence, nullptr);
+
+    const bool isBgraSwizzle = format.swizzle.r == Swiz::B && (format.swizzle.g == Swiz::G || format.swizzle.g == Swiz::IDENTITY) &&
+                               format.swizzle.b == Swiz::R && (format.swizzle.a == Swiz::A || format.swizzle.a == Swiz::IDENTITY);
+
+    const uint64_t key = packKey(format.packing.r, format.packing.g, format.packing.b, format.packing.a, format.type);
+
+    switch(key) {
+        case packKey(8, 0, 0, 0, Type::UNORM): return VK_FORMAT_R8_UNORM;
+        case packKey(8, 0, 0, 0, Type::SNORM): return VK_FORMAT_R8_SNORM;
+        case packKey(8, 0, 0, 0, Type::UINT): return VK_FORMAT_R8_UINT;
+        case packKey(8, 0, 0, 0, Type::SINT): return VK_FORMAT_R8_SINT;
+        case packKey(8, 0, 0, 0, Type::SRGB): return VK_FORMAT_R8_SRGB;
+
+        case packKey(8, 8, 0, 0, Type::UNORM): return VK_FORMAT_R8G8_UNORM;
+        case packKey(8, 8, 0, 0, Type::SNORM): return VK_FORMAT_R8G8_SNORM;
+        case packKey(8, 8, 0, 0, Type::UINT): return VK_FORMAT_R8G8_UINT;
+        case packKey(8, 8, 0, 0, Type::SINT): return VK_FORMAT_R8G8_SINT;
+        case packKey(8, 8, 0, 0, Type::SRGB): return VK_FORMAT_R8G8_SRGB;
+
+        case packKey(8, 8, 8, 0, Type::UNORM): return isBgraSwizzle ? VK_FORMAT_B8G8R8_UNORM : VK_FORMAT_R8G8B8_UNORM;
+        case packKey(8, 8, 8, 0, Type::SNORM): return isBgraSwizzle ? VK_FORMAT_B8G8R8_SNORM : VK_FORMAT_R8G8B8_SNORM;
+        case packKey(8, 8, 8, 0, Type::UINT): return isBgraSwizzle ? VK_FORMAT_B8G8R8_UINT : VK_FORMAT_R8G8B8_UINT;
+        case packKey(8, 8, 8, 0, Type::SINT): return isBgraSwizzle ? VK_FORMAT_B8G8R8_SINT : VK_FORMAT_R8G8B8_SINT;
+        case packKey(8, 8, 8, 0, Type::SRGB): return isBgraSwizzle ? VK_FORMAT_B8G8R8_SRGB : VK_FORMAT_R8G8B8_SRGB;
+
+        case packKey(8, 8, 8, 8, Type::UNORM): return isBgraSwizzle ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+        case packKey(8, 8, 8, 8, Type::SNORM): return isBgraSwizzle ? VK_FORMAT_B8G8R8A8_SNORM : VK_FORMAT_R8G8B8A8_SNORM;
+        case packKey(8, 8, 8, 8, Type::UINT): return isBgraSwizzle ? VK_FORMAT_B8G8R8A8_UINT : VK_FORMAT_R8G8B8A8_UINT;
+        case packKey(8, 8, 8, 8, Type::SINT): return isBgraSwizzle ? VK_FORMAT_B8G8R8A8_SINT : VK_FORMAT_R8G8B8A8_SINT;
+        case packKey(8, 8, 8, 8, Type::SRGB): return isBgraSwizzle ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_R8G8B8A8_SRGB;
+
+        case packKey(16, 0, 0, 0, Type::UNORM): return VK_FORMAT_R16_UNORM;
+        case packKey(16, 0, 0, 0, Type::SNORM): return VK_FORMAT_R16_SNORM;
+        case packKey(16, 0, 0, 0, Type::UINT): return VK_FORMAT_R16_UINT;
+        case packKey(16, 0, 0, 0, Type::SINT): return VK_FORMAT_R16_SINT;
+        case packKey(16, 0, 0, 0, Type::SFLOAT): return VK_FORMAT_R16_SFLOAT;
+
+        case packKey(16, 16, 0, 0, Type::UNORM): return VK_FORMAT_R16G16_UNORM;
+        case packKey(16, 16, 0, 0, Type::SNORM): return VK_FORMAT_R16G16_SNORM;
+        case packKey(16, 16, 0, 0, Type::UINT): return VK_FORMAT_R16G16_UINT;
+        case packKey(16, 16, 0, 0, Type::SINT): return VK_FORMAT_R16G16_SINT;
+        case packKey(16, 16, 0, 0, Type::SFLOAT): return VK_FORMAT_R16G16_SFLOAT;
+
+        case packKey(16, 16, 16, 0, Type::UNORM): return VK_FORMAT_R16G16B16_UNORM;
+        case packKey(16, 16, 16, 0, Type::SNORM): return VK_FORMAT_R16G16B16_SNORM;
+        case packKey(16, 16, 16, 0, Type::UINT): return VK_FORMAT_R16G16B16_UINT;
+        case packKey(16, 16, 16, 0, Type::SINT): return VK_FORMAT_R16G16B16_SINT;
+        case packKey(16, 16, 16, 0, Type::SFLOAT): return VK_FORMAT_R16G16B16_SFLOAT;
+
+        case packKey(16, 16, 16, 16, Type::UNORM): return VK_FORMAT_R16G16B16A16_UNORM;
+        case packKey(16, 16, 16, 16, Type::SNORM): return VK_FORMAT_R16G16B16A16_SNORM;
+        case packKey(16, 16, 16, 16, Type::UINT): return VK_FORMAT_R16G16B16A16_UINT;
+        case packKey(16, 16, 16, 16, Type::SINT): return VK_FORMAT_R16G16B16A16_SINT;
+        case packKey(16, 16, 16, 16, Type::SFLOAT): return VK_FORMAT_R16G16B16A16_SFLOAT;
+
+        case packKey(32, 0, 0, 0, Type::UINT): return VK_FORMAT_R32_UINT;
+        case packKey(32, 0, 0, 0, Type::SINT): return VK_FORMAT_R32_SINT;
+        case packKey(32, 0, 0, 0, Type::SFLOAT): return VK_FORMAT_R32_SFLOAT;
+
+        case packKey(32, 32, 0, 0, Type::UINT): return VK_FORMAT_R32G32_UINT;
+        case packKey(32, 32, 0, 0, Type::SINT): return VK_FORMAT_R32G32_SINT;
+        case packKey(32, 32, 0, 0, Type::SFLOAT): return VK_FORMAT_R32G32_SFLOAT;
+
+        case packKey(32, 32, 32, 0, Type::UINT): return VK_FORMAT_R32G32B32_UINT;
+        case packKey(32, 32, 32, 0, Type::SINT): return VK_FORMAT_R32G32B32_SINT;
+        case packKey(32, 32, 32, 0, Type::SFLOAT): return VK_FORMAT_R32G32B32_SFLOAT;
+
+        case packKey(32, 32, 32, 32, Type::UINT): return VK_FORMAT_R32G32B32A32_UINT;
+        case packKey(32, 32, 32, 32, Type::SINT): return VK_FORMAT_R32G32B32A32_SINT;
+        case packKey(32, 32, 32, 32, Type::SFLOAT): return VK_FORMAT_R32G32B32A32_SFLOAT;
+
+        case packKey(5, 6, 5, 0, Type::UNORM): return isBgraSwizzle ? VK_FORMAT_B5G6R5_UNORM_PACK16 : VK_FORMAT_R5G6B5_UNORM_PACK16;
+        case packKey(4, 4, 4, 4, Type::UNORM): return isBgraSwizzle ? VK_FORMAT_B4G4R4A4_UNORM_PACK16 : VK_FORMAT_R4G4B4A4_UNORM_PACK16;
+        case packKey(10, 10, 10, 2, Type::UNORM): return isBgraSwizzle ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+        case packKey(10, 10, 10, 2, Type::UINT): return isBgraSwizzle ? VK_FORMAT_A2B10G10R10_UINT_PACK32 : VK_FORMAT_A2R10G10B10_UINT_PACK32;
+        case packKey(5, 5, 5, 1, Type::UNORM): return VK_FORMAT_B5G5R5A1_UNORM_PACK16;
+        case packKey(11, 11, 10, 0, Type::UFLOAT): return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+
+        default: return VK_FORMAT_UNDEFINED;
     }
 }
+
 uint32_t ResourceAllocator::processImage(Entity eImage) {
-    assert(eImage.valid() && (eImage.contains<Texture2D>()) && "Invalid model!");
+    ZoneScoped;
+    assert(eImage.valid() && (eImage.contains<Image>()) && "Invalid model!");
     assert(mCommandBuffer && "ResourceAllocator uninitialized! (Make sure to not use the default constructor)");
-    if(!eImage.contains<vk::Image>() && eImage.contains<Texture2D>()) {
-        auto &image = eImage.get<Texture2D>();
+    if(!eImage.contains<vk::Image>() && eImage.contains<Image>()) {
+        auto &image = eImage.get<Image>();
 
         // if(image.bitmap.numComponents == 3)
         //     LOG_WARN("Making R32G32B32 texture2D \"{}\". Maybe change it to 32 bits or something...", image.path);
 
-        VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        switch(image.addressMode) {
-            case Texture2D::AddressMode::Repeat: addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
-            case Texture2D::AddressMode::MirroredRepeat: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
-            case Texture2D::AddressMode::ClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;
-            case Texture2D::AddressMode::ClampToBorder: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; break;
-            case Texture2D::AddressMode::MirrorClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;
-            default: LOG_WARN("Unknown address mode in {}!", eImage); break;
-        }
         vk::ImageCreateInfo ci{
             .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
             .allocInfo = mAllocInfo,
             .commandBuffer = mCommandBuffer,
             .image = {
                 .imageType = VK_IMAGE_TYPE_2D,
-                .format = getBitmapFormat(image.bitmap, image.srgb),
+                .format = toVkFormat(image.format),
                 .dimensions = {
-                    .width = image.bitmap.size.x,
-                    .height = image.bitmap.size.y,
-                    .mipLevels = image.numMipLevels
-                },
-                .sampler = {
-                    .magFilter = image.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-                    .minFilter = image.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-                    .mipmapMode = image.linearSampling ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR,
-                    .addressModeU = addressMode,
-                    .addressModeV = addressMode,
-                    .addressModeW = addressMode,
-                    .anisotropyEnable = image.linearSampling,
+                    .width = image.dimensions.width,
+                    .height = image.dimensions.height,
+                    .depth = image.dimensions.depth,
+                    .arrayLayers = image.dimensions.arrayLayers,
                 },
                 .view = {
                     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                     .viewType = VK_IMAGE_VIEW_TYPE_2D
                 },
             },
-            .data = image.bitmap.pixels.data(),
-            .name = image.path
+            .data = image.pixels.data(),
         };
+
+        if(eImage.contains<Texture>()) {
+            auto &texture = eImage.get<Texture>();
+            ci.name = texture.path;
+
+            VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            switch(texture.addressMode) {
+                case ImageAddressMode::Repeat: addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
+                case ImageAddressMode::MirroredRepeat: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
+                case ImageAddressMode::ClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;
+                case ImageAddressMode::ClampToBorder: addressMode = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; break;
+                case ImageAddressMode::MirrorClampToEdge: addressMode = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;
+                default: LOG_WARN("Unknown address mode in {}!", eImage); break;
+            }
+
+            ci.image.sampler = {
+                .magFilter = texture.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                .minFilter = texture.linearSampling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                .mipmapMode = texture.linearSampling ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR,
+                .addressModeU = addressMode,
+                .addressModeV = addressMode,
+                .addressModeW = addressMode,
+                .anisotropyEnable = texture.linearSampling,
+            };
+
+            ci.image.dimensions.mipLevels = texture.numMipLevels;
+        }
+
         eImage.emplace<vk::Image>(vk::makeImage(ci));
-        eImage.emplace<ImageIndex>(static_cast<uint32_t>(mProcessedImages.size()));
+        auto const &index = eImage.emplace<ImageIndex>(static_cast<uint32_t>(mProcessedImages.get<ProcessedImages>().images.size()), mProcessedImages).index;
         eImage.name(ci.name);
-        mProcessedImages.emplace_back(eImage);
+        auto &images = mProcessedImages.get<ResourceAllocator::ProcessedImages>();
+        images.images.emplace_back(eImage);
+        images.indices[eImage] = index;
+        images.imageInfos.emplace_back(eImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
         vk::insertImageMemoryBarrier(mCommandBuffer, eImage.get<vk::Image>().image, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -158,6 +227,7 @@ uint32_t ResourceAllocator::processImage(Entity eImage) {
     return eImage.get<ImageIndex>().index;
 }
 void ResourceAllocator::processModel(Entity eModel) {
+    ZoneScoped;
     assert(eModel.valid() && eModel.contains<Model>() && "Invalid model!");
     if(eModel.contains<VulkanModel>())
         return;
@@ -174,7 +244,8 @@ void ResourceAllocator::processModel(Entity eModel) {
 
         vulkanMesh.buffers = {
             .pos = vk::makeBuffer(mAllocInfo, mesh.geometry.positions, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT),
-            .attr = vk::makeBuffer(mAllocInfo, mesh.geometry.attributes, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT),
+            .attr = vk::makeBuffer(mAllocInfo, mesh.geometry.attributes,
+                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT),
             .idx = vk::makeBuffer(mAllocInfo, mesh.geometry.indices, VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT),
         };
 
@@ -200,27 +271,75 @@ void ResourceAllocator::processModel(Entity eModel) {
     }
     ++mProcessedCount;
 }
-void ResourceAllocator::begin() {
-    assert(mProcessedCount == 0 && "Call end() before begin()");
-    VkCommandBufferBeginInfo beginInfo{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
-    CHECK_VK_RES(vkBeginCommandBuffer(mCommandBuffer, &beginInfo));
-}
-bool ResourceAllocator::end() {
-    if(mProcessedCount == 0) {
-        return false;
-    }
-    vkEndCommandBuffer(mCommandBuffer);
-
-    VkSubmitInfo submitInfo{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-        .commandBufferCount = 1,
-        .pCommandBuffers = &mCommandBuffer,
+static VkFence createFence(VkDevice dev) {
+    VkFence fence = nullptr;
+    VkFenceCreateInfo fenceCI{
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
     };
-    CHECK_VK_RES(vkQueueSubmit(mQueue, 1, &submitInfo, mFence));
-    CHECK_VK_RES(vkWaitForFences(mAllocInfo.device, 1, &mFence, true, UINT64_MAX));
-    mProcessedCount = 0;
-    return true;
+    CHECK_VK_RES(vkCreateFence(dev, &fenceCI, nullptr, &fence));
+    return fence;
 }
+
+ResourceAllocator::ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, Registry &reg) {
+    mAllocInfo = allocInfo;
+
+    // VkCommandBufferAllocateInfo commandBufferAllocInfo{
+    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+    //     .commandPool = commandPool,
+    //     .commandBufferCount = 1,
+    // };
+    // CHECK_VK_RES(vkAllocateCommandBuffers(mAllocInfo.device, &commandBufferAllocInfo, &mCommandBuffer));
+    // mFence = createFence(mAllocInfo.device);
+    // mQueue = queue;
+
+    if(mProcessedImages.pReg() != &reg) {
+        auto view = reg.view<ProcessedImages>();
+        if(view.empty()) {
+            mProcessedImages = reg.create<ProcessedImages>();
+        } else {
+            mProcessedImages = *view.begin();
+        }
+    }
+}
+ResourceAllocator::ResourceAllocator(ResourceAllocator &&o) {
+    operator=(std::move(o));
+}
+ResourceAllocator &ResourceAllocator::operator=(ResourceAllocator &&o) {
+    std::swap(mAllocInfo, o.mAllocInfo);
+    std::swap(mCommandBuffer, o.mCommandBuffer);
+    std::swap(mFence, o.mFence);
+    std::swap(mQueue, o.mQueue);
+    std::swap(mProcessedImages, o.mProcessedImages);
+    std::swap(mProcessedCount, o.mProcessedCount);
+    o.mFence = nullptr;
+    return *this;
+}
+ResourceAllocator::~ResourceAllocator() {
+    if(mFence && mAllocInfo.device) {
+        vkDestroyFence(mAllocInfo.device, mFence, nullptr);
+    }
+}
+// void ResourceAllocator::begin() {
+//     assert(mProcessedCount == 0 && "Call end() before begin()");
+//     VkCommandBufferBeginInfo beginInfo{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+//     CHECK_VK_RES(vkBeginCommandBuffer(mCommandBuffer, &beginInfo));
+// }
+// bool ResourceAllocator::end() {
+//     if(mProcessedCount == 0) {
+//         return false;
+//     }
+//     vkEndCommandBuffer(mCommandBuffer);
+
+//     VkSubmitInfo submitInfo{
+//         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+//         .commandBufferCount = 1,
+//         .pCommandBuffers = &mCommandBuffer,
+//     };
+//     CHECK_VK_RES(vkQueueSubmit(mQueue, 1, &submitInfo, mFence));
+//     CHECK_VK_RES(vkWaitForFences(mAllocInfo.device, 1, &mFence, true, UINT64_MAX));
+//     mProcessedCount = 0;
+//     return true;
+// }
 
 void DescriptorManager::emplace(DescriptorWrite write) {
     assert(!write.imageInfo.empty() || !write.bufferInfo.empty());
@@ -264,7 +383,11 @@ void DescriptorManager::erase(Entity pipeline, vk::DescriptorBinding binding, ui
 }
 static void updateCounter(Entity e) {
     assert(e.valid());
-    assert(e.contains<ResourceDirty>());
+
+    if(!e.contains<ResourceDirty>()) {
+        return;
+    }
+
     assert(e.contains<DescriptorResourceUsage>());
     auto &updateCount = e.get<ResourceDirty>().updateCount;
     auto const &usageCount = e.get<DescriptorResourceUsage>().usageCount;
@@ -274,6 +397,7 @@ static void updateCounter(Entity e) {
     }
 }
 void DescriptorManager::update(uint frame) {
+    ZoneScoped;
     std::map<Entity, std::vector<vk::DescriptorWrite>> writes;
     for(auto const &write : mWrites) {
         if(write.dstFrame != frame) {
@@ -316,45 +440,47 @@ void DescriptorManager::update(uint frame) {
         for(auto const &info : write.imageInfo) {
             assert(info.resource.contains<vk::Image>() && "Invalid write!");
             auto &res = info.resource.get<vk::Image>();
-            descWrite.imageInfo.emplace_back(VkDescriptorImageInfo{ .sampler = res.sampler, .imageView = res.view, .imageLayout = info.layout });
+            descWrite.imageInfo.emplace_back(VkDescriptorImageInfo{
+                .sampler = res.sampler,
+                .imageView = res.view,
+                .imageLayout = info.layout,
+            });
+            updateCounter(info.resource);
         }
         for(auto const &info : write.bufferInfo) {
             assert(info.resource.contains<vk::Buffer>() && "Invalid write!");
             auto &res = info.resource.get<vk::Buffer>();
-            descWrite.bufferInfo.emplace_back(VkDescriptorBufferInfo{ .buffer = res.buffer, .offset = info.offset, .range = info.size });
+            descWrite.bufferInfo.emplace_back(VkDescriptorBufferInfo{
+                .buffer = res.buffer,
+                .offset = info.offset,
+                .range = info.size,
+            });
+            updateCounter(info.resource);
         }
 
         writes[ePipeline].emplace_back(std::move(descWrite));
-
-        // LOG_TRACE("Updating pipeline {} set {} binding {} frame {} element {} images {} buffers {}", write.dstPipeline, write.dstSet,
-        //     write.dstBinding, write.dstFrame, write.dstElement, write.imageInfo.size(), write.bufferInfo.size());
-        for(auto const &info : write.imageInfo) {
-            if(info.resource.contains<ResourceDirty>()) {
-                updateCounter(info.resource);
-            }
-            // LOG_TRACE("  image {} {}", Entity(info.resource), string_VkImageLayout(info.layout));
-        }
-        for(auto const &info : write.bufferInfo) {
-            if(info.resource.contains<ResourceDirty>()) {
-                updateCounter(info.resource);
-            }
-            // LOG_TRACE("  buffer {} offset {} size {}", Entity(info.resource), info.offset, info.size);
-        }
     }
 
     for(auto &[ePipeline, descWrites] : writes) {
-        if(ePipeline.contains<ResourceDirty>()) {
-            updateCounter(ePipeline);
-        }
+        updateCounter(ePipeline);
+
+        auto &pipeline = Entity(ePipeline).get<vk::Pipeline>();
+        vkDeviceWaitIdle(pipeline.device);
+
         // Automatically checks if the required num of unsized descriptors is bigger.
         // clang-format off
-        vk::allocateDescriptors(Entity(ePipeline).get<vk::Pipeline>(), {
+        vk::allocateDescriptors(pipeline, {
             .numFrames = frame,
             .unsizedDescSize = std::max_element(descWrites.begin(), descWrites.end(), 
                 [](auto const &lhs, auto const &rhs) { return lhs.size() < rhs.size(); })->size(),
         });
         // clang-format on
-        vk::writeDescriptors(ePipeline.get<vk::Pipeline>(), descWrites, frame);
+        vk::writeDescriptors(pipeline, descWrites, { }, frame);
+
+        // Clean up dirty resources that don't have any descriptors.
+        for(auto e : ePipeline.reg().view<ResourceDirty>(exclude<rg::ResourceUsage>())) {
+            e.erase<ResourceDirty>();
+        }
     }
 
     for(auto const &write : mWrites) {

@@ -1,13 +1,14 @@
-#include "Controller.hpp"
+#include "Camera.hpp"
 #include "engine/io/Logging.hpp"
 #include "engine/io/Window.hpp"
-#include "engine/scene/Camera.hpp"
+#include "engine/scene/Scene.hpp"
+#include "GLFW/glfw3.h"
 
-egn::Entity Controller::createCamera(egn::RestrictedEntity<egn::Window> window, glm::vec3 pos, glm::vec3 target) {
+egn::Entity ControlledCamera::create(egn::RestrictedEntity<egn::Window> window, glm::vec3 pos, glm::vec3 target) {
     auto e = window.reg().create();
     auto up = glm::abs(glm::dot(glm::normalize(target - pos), glm::vec3{ 0, 1, 0 })) > 0.99 ? glm::vec3{ 1, 0, 0 } : glm::vec3{ 0, 1, 0 };
     auto q = glm::quat_cast(glm::lookAt(pos, target, up));
-    e.emplace<Controller::Camera>() = {
+    e.emplace<ControlledCamera>() = {
         .window = window,
     };
     e.emplace<PositionedCamera>() = {
@@ -15,24 +16,18 @@ egn::Entity Controller::createCamera(egn::RestrictedEntity<egn::Window> window, 
         // .pitchYaw = glm::vec2(glm::degrees(glm::pitch(q)), glm::degrees(glm::yaw(q)))
         .orientation = q,
     };
-    e.emplace<egn::Camera>();
+    e.emplace<egn::Camera3D>();
     e.emplace<egn::WindowEventListener>() = {
         .window = window
     };
     return e;
 }
-static void updateOrientation(glm::vec2 offset, glm::quat &q) {
-    auto newOrientation = glm::normalize(glm::angleAxis(glm::radians(offset.y), glm::vec3{ 1, 0, 0 }) * q *
-                                         glm::angleAxis(glm::radians(offset.x), glm::vec3{ 0, 1, 0 }));
-    if(glm::abs(glm::vec3(glm::inverse(glm::mat4_cast(newOrientation)) * glm::vec4{ 0, 0, -1, 0 }).y) < 0.99)
-        q = { newOrientation };
-}
 
-void Controller::update(egn::Registry &reg, float dt) {
-    for(egn::Entity eCamera : reg.view<Controller::Camera, egn::WindowEventListener>()) {
-        auto &engineCamera = eCamera.get<egn::Camera>();
+void ControlledCamera::update(egn::Registry &reg, float dt) {
+    for(egn::Entity eCamera : reg.view<ControlledCamera, egn::WindowEventListener>()) {
+        auto &engineCamera = eCamera.get<egn::Camera3D>();
         auto &cameraPosition = eCamera.get<PositionedCamera>();
-        auto &camera = eCamera.get<Controller::Camera>();
+        auto &camera = eCamera.get<ControlledCamera>();
         auto &listener = eCamera.get<egn::WindowEventListener>();
         auto &window = camera.window.get<egn::Window>();
 
@@ -44,7 +39,7 @@ void Controller::update(egn::Registry &reg, float dt) {
         ////////////////////////////////////////////////////////////////////////////////////////////////////
 
         glm::vec3 velocity{ 0, 0, 0 };
-        glm::vec2 arrowOffset(0, 0);
+        glm::vec2 rotVel{0, 0};
         if(camera.locked) {
             if(glfwGetKey(window.handle, GLFW_KEY_W) == GLFW_PRESS)
                 velocity += forward;
@@ -59,21 +54,25 @@ void Controller::update(egn::Registry &reg, float dt) {
             if(glfwGetKey(window.handle, GLFW_KEY_Q) == GLFW_PRESS)
                 velocity -= up;
 
-            if(glfwGetKey(window.handle, GLFW_KEY_UP) == GLFW_PRESS)
-                arrowOffset -= glm::vec2{ 0, 1 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_DOWN) == GLFW_PRESS)
-                arrowOffset += glm::vec2{ 0, 1 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_RIGHT) == GLFW_PRESS)
-                arrowOffset += glm::vec2{ 1, 0 } * camera.sensitivity * 4.0f;
-            if(glfwGetKey(window.handle, GLFW_KEY_LEFT) == GLFW_PRESS)
-                arrowOffset -= glm::vec2{ 1, 0 } * camera.sensitivity * 4.0f;
+
+            if(glfwGetKey(window.handle, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_K) == GLFW_PRESS) 
+                rotVel -= glm::vec2{ 0, 1 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_DOWN) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_J) == GLFW_PRESS)
+                rotVel += glm::vec2{ 0, 1 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_RIGHT) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_L) == GLFW_PRESS)
+                rotVel += glm::vec2{ 1, 0 } * camera.sensitivity * 50.0f;
+            if(glfwGetKey(window.handle, GLFW_KEY_LEFT) == GLFW_PRESS || glfwGetKey(window.handle, GLFW_KEY_H) == GLFW_PRESS)
+                rotVel -= glm::vec2{ 1, 0 } * camera.sensitivity * 50.0f;
         }
         if(velocity != glm::vec3{ 0 })
             velocity = { glm::normalize(velocity) };
         velocity *= camera.speed * (glfwGetKey(window.handle, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ? camera.boost : 1);
         cameraPosition.position += velocity * dt;
 
-        updateOrientation(arrowOffset, cameraPosition.orientation);
+        camera.rotation.velocity += rotVel;
+        camera.rotation.falloff = rotVel == glm::vec2(0) ? glm::vec2(20) : glm::vec2(1);
+        camera.rotation.edges = glm::vec2(0, 25);
+        camera.rotation.update(dt);
 
         for(; !listener.keyEvents.empty(); listener.keyEvents.pop()) {
             auto const &event = listener.keyEvents.front();
@@ -86,12 +85,21 @@ void Controller::update(egn::Registry &reg, float dt) {
 
         for(; !listener.cursorPosEvents.empty(); listener.cursorPosEvents.pop()) {
             auto const &event = listener.cursorPosEvents.front();
-            glm::vec2 offset = glm::vec2(event.delta) * camera.sensitivity;
-
-            if(!camera.firstTimeMovingMouse && camera.locked)
-                updateOrientation(offset, cameraPosition.orientation);
+            
+            if(!camera.firstTimeMovingMouse && camera.locked) {
+                camera.rotation.value += glm::vec2(event.delta) * camera.sensitivity;
+                camera.rotation.velocity = glm::vec2(0);
+            }
             camera.firstTimeMovingMouse = false;
         }
+        
+
+        if(glm::abs(camera.rotation.value.y) > 90.0f) {
+            camera.rotation.value.y = glm::clamp(camera.rotation.value.y, -90.0f, 90.0f);
+            camera.rotation.velocity.y = 0.0f;
+        }
+        cameraPosition.orientation = glm::normalize(glm::angleAxis(glm::radians(camera.rotation.value.y), glm::vec3{ 1, 0, 0 }) *
+                                            glm::angleAxis(glm::radians(camera.rotation.value.x), glm::vec3{ 0, 1, 0 }));
 
         for(; !listener.scrollEvents.empty(); listener.scrollEvents.pop()) {
             auto const &event = listener.scrollEvents.front();
@@ -103,6 +111,9 @@ void Controller::update(egn::Registry &reg, float dt) {
         }
 
         cameraPosition.ratio = (float) window.size.x / (float) window.size.y;
+
+        engineCamera.viewport.extent = glm::max(glm::ivec2(0), static_cast<glm::ivec2>(window.size) - 2 * static_cast<glm::ivec2>(engineCamera.viewport.offset));
+        engineCamera.scissor.extent = glm::max(glm::ivec2(0), static_cast<glm::ivec2>(window.size) - 2 * static_cast<glm::ivec2>(engineCamera.scissor.offset));
 
         ////////////////////////////////////////////////////////////////////////////////////////////////////
         // camera.viewMat =
@@ -118,8 +129,8 @@ void Controller::update(egn::Registry &reg, float dt) {
 }
 
 void PositionedCamera::update(egn::Registry &reg) {
-    for(auto e : reg.view<PositionedCamera, egn::Camera>()) {
-        auto &camera = e.get<egn::Camera>();
+    for(auto e : reg.view<PositionedCamera, egn::Camera3D>()) {
+        auto &camera = e.get<egn::Camera3D>();
         auto &pos = e.get<PositionedCamera>();
 
         camera.projMat = glm::perspective<float>(glm::radians(pos.fov), pos.ratio, pos.znear, pos.zfar);

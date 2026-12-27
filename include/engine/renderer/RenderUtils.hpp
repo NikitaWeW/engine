@@ -1,68 +1,8 @@
 #pragma once
-#include "engine/renderer/RenderGraphRenderer.hpp"
-#include "engine/renderer/ResourceManager.hpp"
-#include "engine/scene/Camera.hpp"
+#include "engine/core/RenderGraph.hpp"
+#include "engine/scene/Scene.hpp"
 
 namespace egn {
-
-class EngineRenderer : public RenderGraphRenderer {
-private:
-    struct EngineRendererImpl *mImpl = nullptr;
-public:
-    EngineRenderer(Registry &reg, vk::Device const &device);
-    EngineRenderer(EngineRenderer &&o);
-    EngineRenderer &operator=(EngineRenderer &&o);
-    ~EngineRenderer();
-
-    EngineRenderer(EngineRenderer const &) = delete;
-    EngineRenderer &operator=(EngineRenderer const &) = delete;
-
-    void setCamera(RestrictedEntity<Camera> camera);
-    void preFrame(RestrictedEntity<vk::Image> target, uint frameIndex);
-    void render(CommandBuffers &commandBuffers);
-};
-
-// Data that is available to all passes via userData pointer.
-// All this mess is because the user data pointer is void *
-// and some data is not meant to be possibly changed.
-// I am also too lazy to change the data pointer type.
-class PassData {
-private:
-    Registry *mReg = nullptr;
-    vk::RingBuffer mUniformBuffer;
-    DescriptorManager mDescManager;
-
-    vk::Device mDevice;
-    VkFormat mDepthFormat = VK_FORMAT_UNDEFINED;
-    Entity mCamera;
-    uint mFrameIndex = 0;
-
-    friend EngineRenderer;
-public:
-    inline Registry &reg() {
-        return *mReg;
-    }
-    inline vk::RingBuffer &uniformBuffer() {
-        return mUniformBuffer;
-    }
-    inline DescriptorManager &descManager() {
-        return mDescManager;
-    }
-    inline vk::Device const &device() {
-        return mDevice;
-    }
-    inline VkFormat depthFormat() {
-        return mDepthFormat;
-    }
-    inline Entity camera() {
-        return mCamera;
-    }
-    inline uint frameIndex() {
-        return mFrameIndex;
-    }
-};
-
-// Some utils here
 
 VkPipelineColorBlendAttachmentState constexpr ALPHA_BLENDING{
     .blendEnable = true,
@@ -172,45 +112,53 @@ template <std::ranges::range T> inline uint64_t pushUniform(vk::RingBuffer &unif
     return offset;
 }
 enum class ShaderType { Glsl, Slang, Auto };
-inline vk::Shader makeShader(VkDevice device, std::string_view path, ShaderType type = ShaderType::Auto) {
-    if(type == ShaderType::Auto) {
-        auto ext = path.substr(path.find_last_of('.'));
-        if(ext == ".glsl") {
-            type = ShaderType::Glsl;
-        } else if(ext == ".slang") {
-            type = ShaderType::Slang;
-        } else {
-            LOG_ERROR("Could not deduce shader type for extension \"{}\" in \"{}\"", ext, path);
-            return { };
-        }
-    }
+Entity makePipeline(Registry &reg, VkDevice device, std::string_view shaderPath, vk::GraphicsPipelineCreateInfo const &ci,
+    vk::PipelineLayoutCreateInfo layout = { }, ShaderType shaderType = ShaderType::Auto);
 
-    auto shader = vk::makeShader({
-        .backend = type == ShaderType::Glsl ? vk::ShaderBackend::GLSL : vk::ShaderBackend::SLANG,
-        .src = "shaders/" + std::string(path),
-        .bin = "shaders-bin/" + std::string(path),
-        .device = device,
-        .includeDirs = { "shaders" },
-        .systemIncludeDirs = { "shaders/lib" },
-        .definitions = { },
-        .debugInfo = true,
-    });
-    assert(shader.valid && "Krill issue");
-
-    return shader;
-}
-inline std::string dereference(rg::RenderGraphResourceBuilder const &graph, std::string const &name) {
-    return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name) : name;
-}
-inline std::string dereference(rg::RenderGraph const &graph, std::string const &name) {
-    return graph.getAliasResources().contains(name) ? graph.getAliasResources().at(name).target : name;
-}
 inline void injectPass(rg::RenderPassBuilder &builder, std::string const &src, std::string const &dst, rg::ResourceTraits const &traits) {
-    auto target = dereference(*builder.resource(), src);
+    auto target = builder->getAliasResources().contains(src) ? builder->getAliasResources().at(src) : src;
     builder->addAliasResource(dst, target);
-    builder.attachResourceRead({target, NO_BARRIER_TRAITS});
-    builder.attachResourceWrite({dst, traits});
+    builder.addResourceRead({ target, NO_BARRIER_TRAITS });
+    builder.addResourceWrite({ dst, traits });
     builder->addAliasResource(src, dst);
 }
 
-};
+constexpr VkFormat toVkFormat(ImageFormat const &format) noexcept;
+
+inline constexpr VkViewport getViewport(Camera3D const &camera) {
+    return {
+        .x = static_cast<float>(camera.viewport.offset.x),
+        .y = static_cast<float>(camera.viewport.offset.y),
+        .width = static_cast<float>(camera.viewport.extent.x),
+        .height = static_cast<float>(camera.viewport.extent.y),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+}
+inline constexpr VkRect2D getScissor(Camera3D const &camera) {
+    return {
+        .offset = { 
+            .x = static_cast<int32_t>(camera.scissor.offset.x),
+            .y = static_cast<int32_t>(camera.scissor.offset.y),
+        },
+        .extent{ 
+            .width = camera.scissor.extent.x,
+            .height = camera.scissor.extent.y,
+        },
+    };
+}
+
+inline constexpr VkFormat getImageFormat(Entity image, VkFormat fallback = MAIN_IMAGE_INFO.imageInfo.format) {
+    if(image.valid()) {
+        if(image.contains<vk::Image>()) {
+            if(image.contains<vk::Image>())
+                return image.get<vk::Image>().createInfo.image.format;
+            if(image.contains<vk::ImageCreateInfo>()) 
+                return image.get<vk::ImageCreateInfo>().image.format;
+        }
+    }
+
+    return fallback;
+}
+
+}

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "IFilesystem.hpp"
-#include "MemoryFilesystem.hpp"
-#include "NativeFilesystem.hpp"
-#include "VirtualFilesystem.hpp"
-#include "SubFilesystem.hpp"
+#include "fs/IFilesystem.hpp"
+#include "fs/MemoryFilesystem.hpp"
+#include "fs/NativeFilesystem.hpp"
+#include "fs/VirtualFilesystem.hpp"
+#include "fs/SubFilesystem.hpp"

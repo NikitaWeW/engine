@@ -20,14 +20,16 @@ inline std::shared_ptr<spdlog::logger> sLogger;
 #define LOG_VAR(x) LOG_TRACE("{} = {}", #x, fmt::streamed(x))
 
 // Leave filename empty to disable file logging
-inline void initLogger(std::string_view filename) {
+inline void initLogger(std::string_view filename, std::string_view latest) {
     std::vector<spdlog::sink_ptr> sinks{
         std::make_shared<spdlog::sinks::stdout_color_sink_mt>(),
         std::make_shared<spdlog::sinks::basic_file_sink_mt>(filename.data()),
+        std::make_shared<spdlog::sinks::basic_file_sink_mt>(latest.data(), true),
     };
     sLogger = std::make_shared<spdlog::logger>("sLogger", begin(sinks), end(sinks));
     sLogger->sinks()[0]->set_pattern("%^%v%$");
     sLogger->sinks()[1]->set_pattern("[%c][%l] %^%v%$");
+    sLogger->sinks()[2]->set_pattern("[%c][%l] %^%v%$");
 
     sLogger->set_level(spdlog::level::trace);
 }

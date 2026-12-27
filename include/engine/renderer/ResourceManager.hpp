@@ -1,9 +1,9 @@
 // Renderer logic, not the render graph
 
 #pragma once
-#include "engine/scene/Resources.hpp"
+#include "engine/scene/Scene.hpp"
 #include "engine/scene/Loaders.hpp"
-#include "engine/vk/vk.hpp"
+#include "engine/core/vk.hpp"
 
 namespace egn {
 
@@ -46,39 +46,51 @@ struct VulkanModel {
     std::vector<Mesh> meshes;
 };
 
+struct ImageDescriptorWrite;
+
 class ResourceAllocator {
 private:
     vk::AllocationCreateInfo mAllocInfo;
+    Entity mProcessedImages;
+    uint32_t mProcessedCount = 0;
+
     VkCommandBuffer mCommandBuffer = nullptr;
     VkFence mFence = nullptr;
     VkQueue mQueue = nullptr;
-    std::vector<Entity> mProcessedImages;
-    uint mProcessedCount = 0;
 public:
     /// @brief The index in the images array.
     /// Every processed image has this component.
     struct ImageIndex {
         uint32_t index = 0;
+        Entity parent;
     };
+    struct ProcessedImages {
+        std::vector<Entity> images;
+        std::unordered_map<Entity, uint32_t> indices;
+        std::vector<ImageDescriptorWrite> imageInfos; // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+    };
+
     ResourceAllocator() = default;
-    ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, VkCommandPool commandPool, VkQueue queue);
+    ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, Registry &reg);
     ResourceAllocator(ResourceAllocator &&o);
     ResourceAllocator &operator=(ResourceAllocator &&o);
     ResourceAllocator(ResourceAllocator const &) = delete;
     ResourceAllocator &operator=(ResourceAllocator const &) = delete;
     ~ResourceAllocator();
-    inline std::vector<Entity> getProcessedImages() const {
-        return mProcessedImages;
-    }
 
+    inline void setCommandBuffer(VkCommandBuffer cb) {
+        mCommandBuffer = cb;
+    }
+    
     /// Adds a vk::Image component.
     /// @returns The image index
     uint32_t processImage(Entity eImage);
     /// Adds a vk::Buffer component.
     void processModel(Entity eModel);
-    void begin();
-    /// @returns True if new resources were processed.
-    bool end();
+
+    inline Entity getProcessedImages() const {
+        return mProcessedImages;
+    }
 };
 
 struct ResourceDirty { 
