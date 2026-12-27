@@ -229,10 +229,7 @@ int app([[maybe_unused]] int argc, [[maybe_unused]] char **argv, VulkanFinalizer
 
     scene->setup(sReg);
 
-
-    egn::ResourceAllocator resourceAllocator;
-    resourceAllocator.setAllocInfo(ALLOCATION_INFO);
-    resourceAllocator.setRegistry(sReg);
+    egn::ResourceAllocator resourceAllocator(ALLOCATION_INFO, sReg);
 
     egn::IRenderer *renderer = nullptr;
     scene->setupRenderer(sReg, &renderer, swapchain.get<egn::vk::Device>());

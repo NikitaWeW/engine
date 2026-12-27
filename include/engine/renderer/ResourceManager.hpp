@@ -51,8 +51,12 @@ struct ImageDescriptorWrite;
 class ResourceAllocator {
 private:
     vk::AllocationCreateInfo mAllocInfo;
-    VkCommandBuffer mCommandBuffer = nullptr;
     Entity mProcessedImages;
+    uint32_t mProcessedCount = 0;
+
+    VkCommandBuffer mCommandBuffer = nullptr;
+    VkFence mFence = nullptr;
+    VkQueue mQueue = nullptr;
 public:
     /// @brief The index in the images array.
     /// Every processed image has this component.
@@ -65,32 +69,28 @@ public:
         std::unordered_map<Entity, uint32_t> indices;
         std::vector<ImageDescriptorWrite> imageInfos; // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     };
-    inline Entity getProcessedImages() const {
-        return mProcessedImages;
-    }
 
-    inline void setRegistry(Registry &reg) {
-        if(mProcessedImages.pReg() != &reg) {
-            auto view = reg.view<ProcessedImages>();
-            if(view.empty()) {
-                mProcessedImages = reg.create<ProcessedImages>();
-            } else {
-                mProcessedImages = *view.begin();
-            }
-        }
-    }
-    inline void setAllocInfo(vk::AllocationCreateInfo const &allocInfo) {
-        mAllocInfo = allocInfo;
-    }
+    ResourceAllocator() = default;
+    ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, Registry &reg);
+    ResourceAllocator(ResourceAllocator &&o);
+    ResourceAllocator &operator=(ResourceAllocator &&o);
+    ResourceAllocator(ResourceAllocator const &) = delete;
+    ResourceAllocator &operator=(ResourceAllocator const &) = delete;
+    ~ResourceAllocator();
+
     inline void setCommandBuffer(VkCommandBuffer cb) {
         mCommandBuffer = cb;
     }
-
+    
     /// Adds a vk::Image component.
     /// @returns The image index
     uint32_t processImage(Entity eImage);
     /// Adds a vk::Buffer component.
     void processModel(Entity eModel);
+
+    inline Entity getProcessedImages() const {
+        return mProcessedImages;
+    }
 };
 
 struct ResourceDirty { 

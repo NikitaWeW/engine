@@ -144,5 +144,6 @@ void main() {
     oPbr.b = 0; // unused lol
     oPbr.a = 0; // unused lol
 
+    // oAlbedo.rgb = vec3(1);
     oAlbedo.a = 1;
 }
