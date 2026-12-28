@@ -3,6 +3,7 @@
 #pragma once
 #include "engine/core/ECS.hpp"
 #include "engine/scene/Scene.hpp"
+#include "engine/core/vk.hpp"
 
 namespace egn::ui {
 
@@ -85,7 +86,7 @@ struct Layout {
     Padding padding; // Controls "padding" in pixels, which is a gap between the bounding box of this element and where its children will be placed.
     uint16_t childGap; // Controls the gap in pixels between child elements along the layout axis.
     ChildAlignment childAlignment; // Controls how child elements are aligned on each axis.
-    Direction layoutDirection; // Controls the direction in which child elements will be automatically laid out.
+    Direction direction; // Controls the direction in which child elements will be automatically laid out.
 };
 
 // Component
@@ -193,7 +194,49 @@ struct Image {
     ImageAddressMode addressMode = ImageAddressMode::Repeat;
 };
 
-// TODO: text
-// TODO: transition
+// Component
+struct RenderImage {
+    Entity image; // vk::Image
+};
+
+// Component
+struct Border {
+    struct Size {
+        uint16_t left = 0;
+        uint16_t right = 0;
+        uint16_t top = 0;
+        uint16_t bottom = 0;
+        // Creates borders between each child element, depending on the .layoutDirection.
+        // e.g. for LEFT_TO_RIGHT, borders will be vertical lines, and for TOP_TO_BOTTOM borders will be horizontal lines.
+        // .betweenChildren borders will result in individual RECTANGLE render commands being generated.
+        uint16_t betweenChildren = 0;
+    };
+
+    glm::vec4 color;
+    Size size;
+};
+
+// Component
+struct Text {
+
+};
+
+// Component
+struct Transition {
+
+};
+
+// Component
+// The root ui element
+struct Target { 
+    // The target renderer
+    std::string name = "ui_renderer";
+};
+
+struct CustomElement {
+    using Callback_t = void (VkCommandBuffer *cb, Entity element, VkExtent2D extent);
+
+    std::function<Callback_t> callback;
+};
 
 }

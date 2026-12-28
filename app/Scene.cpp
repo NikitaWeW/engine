@@ -44,8 +44,8 @@ void scene::TestScene::setupRenderer(egn::Registry &reg, egn::IRenderer **render
     mRenderer->setCamera(mCamera);
 
     addCustomGraphics();
-
-    egn::addUiPass(mRenderer->builder(), "main_image");
+    
+    egn::addUiRenderPass(mRenderer->builder(), "main_image");
 
     mRenderer->build();
     assert(mRenderer->getRenderGraph().valid());
@@ -83,7 +83,7 @@ void scene::TestScene::setup(egn::Registry &reg) {
 
     reg.create(egn::ModelInstance(fox), CycleAnimations(), lookdir({ -9.8f, -2.4f, 12.9f }, { 0.8, 0.0f, 0.6 }));
 
-    reg.create(egn::ModelInstance(loadModel(reg, "assets/models/doohickey.glb")), CycleAnimations(), lookdir({ 8, -2, 4 }, { 0, 0, -1 }));
+    // reg.create(egn::ModelInstance(loadModel(reg, "assets/models/doohickey.glb")), CycleAnimations(), lookdir({ 8, -2, 4 }, { 0, 0, -1 }));
 
     dumpModels(reg, "tmp/models");
 
@@ -92,6 +92,44 @@ void scene::TestScene::setup(egn::Registry &reg) {
     mCamera = ControlledCamera::create(window, { 0, 2, 4 }, { 0, 0, 0 });
     mEventListener = reg.create<egn::WindowEventListener>();
     mEventListener.get<egn::WindowEventListener>().window = window;
+
+    auto root = reg.create();
+    root.name("root ui");
+    root.emplace<egn::ui::Target>();
+    root.emplace<egn::ui::Element>();
+    root.emplace<egn::ui::BackgroundColor>(glm::vec4(0.0f, 0.5f, 0.1f, 0.75f));
+    root.emplace<egn::ui::Layout>(egn::ui::Layout{
+        .sizing = {
+            .width = {{.percent = 0.5}, egn::ui::Layout::SizingAxis::Type::Percent},
+            .height = {{.percent = 0.5}, egn::ui::Layout::SizingAxis::Type::Percent},
+        },
+        .direction = egn::ui::Layout::Direction::TopToBottom,
+    });
+
+
+    auto box1 = reg.create();
+    box1.name("ui box 1");
+    box1.parent(root);
+    box1.emplace<egn::ui::Element>();
+    box1.emplace<egn::ui::Layout>(egn::ui::Layout{
+        .sizing = {
+            .width = {{{50.0f}}, egn::ui::Layout::SizingAxis::Type::Grow},
+            .height = {{{50.0f}}, egn::ui::Layout::SizingAxis::Type::Fixed},
+        },
+    });
+    box1.emplace<egn::ui::BackgroundColor>(glm::vec4(0.7f, 0.5f, 0.1f, 1.0f));
+
+    auto box2 = reg.create();
+    box2.name("ui box 2");
+    box2.parent(root);
+    box2.emplace<egn::ui::Element>();
+    box2.emplace<egn::ui::Layout>(egn::ui::Layout{
+        .sizing = {
+            .width = {{{50.0f}}, egn::ui::Layout::SizingAxis::Type::Fixed},
+            .height = {{{50.0f}}, egn::ui::Layout::SizingAxis::Type::Grow},
+        },
+    });
+    box2.emplace<egn::ui::BackgroundColor>(glm::vec4(0.1f, 0.2f, 0.5f, 1.0f));
 }
 void scene::TestScene::updateHotkeys(egn::Registry &reg) {
     auto &listener = mEventListener.get<egn::WindowEventListener>();

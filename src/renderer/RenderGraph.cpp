@@ -670,12 +670,12 @@ static bool processPass(std::string const &passName, _impl::RenderGraphImpl &ren
         }
 
         auto const &aliasInfo = renderGraph.getAlias(resource.name);
-        auto const &info = renderGraph.resources.at(aliasInfo.realTarget);
+        auto const &usage = renderGraph.isAlias(aliasInfo.target) ? renderGraph.aliases.at(aliasInfo.target).usage : renderGraph.resources.at(aliasInfo.target).usage;
 
-        if(info.usage.written.index != -1) {
-            auto const &dependency = info.usage.used.at(info.usage.written.index);
+        if(usage.written.index != -1) {
+            auto const &dependency = usage.used.at(usage.written.index);
             if(dependency.name != pass.name) {
-                RG_LOG_TRACE("  \"{}\" writes to \"{}\" that \"{}\" aliases, which is written.", dependency.name, info.name, aliasInfo.name);
+                RG_LOG_TRACE("  \"{}\" writes to \"{}\" that \"{}\" aliases, which is written.", dependency.name, aliasInfo.target, aliasInfo.name);
                 if(!processPass(dependency.name, renderGraph, depth - 1, true)) {
                     return false;
                 }

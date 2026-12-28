@@ -207,7 +207,7 @@ uint32_t ResourceAllocator::processImage(Entity eImage) {
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, { VK_IMAGE_ASPECT_COLOR_BIT, 0, ci.image.dimensions.mipLevels, 0, 1 });
 
-        ++mProcessedCount;
+        // ++mProcessedCount;
 
         // LOG_TRACE("Allocated image e{} \"{}\" {}x{}, {} {} mips of type {} format {} usage {} filter {} address mode {}",
         //     eImage.id(),
@@ -269,28 +269,11 @@ void ResourceAllocator::processModel(Entity eModel) {
             .ior = mesh.material.properties.ior,
         };
     }
-    ++mProcessedCount;
-}
-static VkFence createFence(VkDevice dev) {
-    VkFence fence = nullptr;
-    VkFenceCreateInfo fenceCI{
-        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-    };
-    CHECK_VK_RES(vkCreateFence(dev, &fenceCI, nullptr, &fence));
-    return fence;
+    // ++mProcessedCount;
 }
 
 ResourceAllocator::ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, Registry &reg) {
     mAllocInfo = allocInfo;
-
-    // VkCommandBufferAllocateInfo commandBufferAllocInfo{
-    //     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-    //     .commandPool = commandPool,
-    //     .commandBufferCount = 1,
-    // };
-    // CHECK_VK_RES(vkAllocateCommandBuffers(mAllocInfo.device, &commandBufferAllocInfo, &mCommandBuffer));
-    // mFence = createFence(mAllocInfo.device);
-    // mQueue = queue;
 
     if(mProcessedImages.pReg() != &reg) {
         auto view = reg.view<ProcessedImages>();
@@ -301,45 +284,6 @@ ResourceAllocator::ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, 
         }
     }
 }
-ResourceAllocator::ResourceAllocator(ResourceAllocator &&o) {
-    operator=(std::move(o));
-}
-ResourceAllocator &ResourceAllocator::operator=(ResourceAllocator &&o) {
-    std::swap(mAllocInfo, o.mAllocInfo);
-    std::swap(mCommandBuffer, o.mCommandBuffer);
-    std::swap(mFence, o.mFence);
-    std::swap(mQueue, o.mQueue);
-    std::swap(mProcessedImages, o.mProcessedImages);
-    std::swap(mProcessedCount, o.mProcessedCount);
-    o.mFence = nullptr;
-    return *this;
-}
-ResourceAllocator::~ResourceAllocator() {
-    if(mFence && mAllocInfo.device) {
-        vkDestroyFence(mAllocInfo.device, mFence, nullptr);
-    }
-}
-// void ResourceAllocator::begin() {
-//     assert(mProcessedCount == 0 && "Call end() before begin()");
-//     VkCommandBufferBeginInfo beginInfo{ .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
-//     CHECK_VK_RES(vkBeginCommandBuffer(mCommandBuffer, &beginInfo));
-// }
-// bool ResourceAllocator::end() {
-//     if(mProcessedCount == 0) {
-//         return false;
-//     }
-//     vkEndCommandBuffer(mCommandBuffer);
-
-//     VkSubmitInfo submitInfo{
-//         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-//         .commandBufferCount = 1,
-//         .pCommandBuffers = &mCommandBuffer,
-//     };
-//     CHECK_VK_RES(vkQueueSubmit(mQueue, 1, &submitInfo, mFence));
-//     CHECK_VK_RES(vkWaitForFences(mAllocInfo.device, 1, &mFence, true, UINT64_MAX));
-//     mProcessedCount = 0;
-//     return true;
-// }
 
 void DescriptorManager::emplace(DescriptorWrite write) {
     assert(!write.imageInfo.empty() || !write.bufferInfo.empty());

@@ -4,10 +4,6 @@
 
 namespace egn {
 
-// Component
-// The root ui element
-struct UiTarget { };
-
-void addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std::string const &name = "ui");
+void addUiRenderPass(rg::RenderGraphBuilder &builder, std::string const &dst, std::string const &name = "ui_renderer");
 
 }

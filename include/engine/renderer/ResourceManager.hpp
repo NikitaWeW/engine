@@ -52,11 +52,7 @@ class ResourceAllocator {
 private:
     vk::AllocationCreateInfo mAllocInfo;
     Entity mProcessedImages;
-    uint32_t mProcessedCount = 0;
-
     VkCommandBuffer mCommandBuffer = nullptr;
-    VkFence mFence = nullptr;
-    VkQueue mQueue = nullptr;
 public:
     /// @brief The index in the images array.
     /// Every processed image has this component.
@@ -70,13 +66,7 @@ public:
         std::vector<ImageDescriptorWrite> imageInfos; // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     };
 
-    ResourceAllocator() = default;
     ResourceAllocator(vk::AllocationCreateInfo const &allocInfo, Registry &reg);
-    ResourceAllocator(ResourceAllocator &&o);
-    ResourceAllocator &operator=(ResourceAllocator &&o);
-    ResourceAllocator(ResourceAllocator const &) = delete;
-    ResourceAllocator &operator=(ResourceAllocator const &) = delete;
-    ~ResourceAllocator();
 
     inline void setCommandBuffer(VkCommandBuffer cb) {
         mCommandBuffer = cb;

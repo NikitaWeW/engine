@@ -77,7 +77,7 @@ constexpr static Clay_LayoutConfig getLayout(egn::ui::Layout const &layout) {
     res.childGap = layout.childGap;
     res.childAlignment.x = getAlignment(layout.childAlignment.x);
     res.childAlignment.y = getAlignment(layout.childAlignment.y);
-    res.layoutDirection = getLayoutDirection(layout.layoutDirection);
+    res.layoutDirection = getLayoutDirection(layout.direction);
 
     return res;
 }
@@ -159,12 +159,29 @@ static Clay_ClipElementConfig getClip(egn::ui::ClipElement const &clip) {
         .childOffset = { clip.childOffset.x, clip.childOffset.y },
     };
 }
+static Clay_BorderElementConfig getBorder(egn::ui::Border const &border) {
+    return {
+        .color = {
+            .r = border.color.r,
+            .g = border.color.g,
+            .b = border.color.b,
+            .a = border.color.a,
+        },
+        .width = {
+            .left = border.size.left,
+            .right = border.size.right,
+            .top = border.size.top,
+            .bottom = border.size.bottom,
+            .betweenChildren = border.size.betweenChildren,
+        },
+    };
+}
 
 struct ImageData {
     std::unique_ptr<egn::ui::Image> data;
 };
 static Clay_ElementDeclaration getElement(egn::Entity e) {
-    Clay_ElementDeclaration res;
+    Clay_ElementDeclaration res = {};
 
     if(e.contains<egn::ui::Layout>()) {
         res.layout = getLayout(e.get<egn::ui::Layout>());
@@ -199,17 +216,30 @@ static Clay_ElementDeclaration getElement(egn::Entity e) {
         *data = image;
         res.image.imageData = data.get();
     }
+    if(e.contains<egn::ui::Transition>()) {
+        assert(false && "not implemented D:");
+    }
+    if(e.contains<egn::ui::CustomElement>()) {
+        res.custom.customData = &e.get<egn::ui::CustomElement>();
+    }
+    if(e.contains<egn::ui::Border>()) {
+        res.border = getBorder(e.get<egn::ui::Border>());
+    }
 
     return res;
 }
 static void processElement(egn::Entity e) {
     Clay__OpenElementWithId(getId(e));
     Clay__ConfigureOpenElement(getElement(e));
-    // Clay__OpenTextElement();
 
-    for(auto e : e.children()) {
+    if(e.contains<egn::ui::Text>()) {
+        assert(false && "not implemented D:");
+        // Clay__OpenTextElement();
+    }
+
+    for(auto i = e.child(); i.valid(); i = i.next()) {
         if(e.contains<egn::ui::Element>()) {
-            processElement(e);
+            processElement(i);
         }
     }
 
@@ -236,16 +266,15 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
     auto const &dimensions = data.target.get<egn::vk::Image>().createInfo.image.dimensions;
 
     Clay_BoundingBox boundingBox = (Clay_BoundingBox) {
-        .x = roundf(cmd.boundingBox.x),
-        .y = roundf(cmd.boundingBox.y),
-        .width = roundf(cmd.boundingBox.width),
-        .height = roundf(cmd.boundingBox.height),
+        .x = std::roundf(cmd.boundingBox.x),
+        .y = std::roundf(cmd.boundingBox.y),
+        .width = std::roundf(cmd.boundingBox.width),
+        .height = std::roundf(cmd.boundingBox.height),
     };
 
     bool scissorChanged = false;
     switch(cmd.commandType) {
         case CLAY_RENDER_COMMAND_TYPE_TEXT: {
-            // renderer.renderTextFunction(cmd, &renderer.glyphVtxArray, userData);
             assert(false && "TODO");
             break;
         }
@@ -261,6 +290,9 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
             dst.pos.y = boundingBox.y;
             dst.size.x = boundingBox.width;
             dst.size.y = boundingBox.height;
+
+            dst.pos = dst.pos / glm::vec2(dimensions.width, dimensions.height) * 2.0f - 1.0f;
+            dst.size = dst.size / glm::vec2(dimensions.width, dimensions.height) * 2.0f;
 
             if(isImage) {
                 auto const &imageInfo = static_cast<egn::ui::Image *>(cmd.renderData.image.imageData);
@@ -346,6 +378,9 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
                 dst.size.y = h + top + bottom;
             }
 
+            dst.pos = dst.pos / glm::vec2(dimensions.width, dimensions.height) * 2.0f - 1.0f;
+            dst.size = dst.size / glm::vec2(dimensions.width, dimensions.height) * 2.0f;
+
             dst.color.r = rf;
             dst.color.g = gf;
             dst.color.b = bf;
@@ -362,12 +397,12 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
         }
 
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM: {
-            // printf("Unhandled clay cmd: custom\n");
-            break;
+            LOG_ERROR("Unhandled custom ui render command");
+            return;
         }
         default: {
-            printf("Error: unhandled render command\n");
-            exit(1);
+            LOG_ERROR("Unhandled ui render command");
+            return;
         }
     }
 
@@ -430,12 +465,16 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommand const &cmd, RenderData &
         // renderer.glyphVtxArray.count = 0;
 
         if(cmd.commandType == CLAY_RENDER_COMMAND_TYPE_SCISSOR_START) {
-            VkRect2D scissor;
-            scissor.offset.x = cmd.boundingBox.x;
-            scissor.offset.y = cmd.boundingBox.y;
-            scissor.extent.width = cmd.boundingBox.width;
-            scissor.extent.height = cmd.boundingBox.height;
-            // (dimensions.height - (cmd.boundingBox.y + cmd.boundingBox.height));
+            VkRect2D scissor{
+                .offset = {
+                    .x = static_cast<int32_t>(dimensions.width - (cmd.boundingBox.x + cmd.boundingBox.width)),
+                    .y = static_cast<int32_t>(dimensions.height - (cmd.boundingBox.y + cmd.boundingBox.height)),
+                },
+                .extent = {
+                    .width = static_cast<uint32_t>(cmd.boundingBox.width),
+                    .height = static_cast<uint32_t>(cmd.boundingBox.height),
+                },
+            };
             vkCmdSetScissor(cb, 0, 1, &scissor);
         } else {
             VkRect2D scissor{
@@ -458,13 +497,70 @@ static void draw(VkCommandBuffer cb, Clay_RenderCommandArray const &ca, RenderDa
         .maxDepth = 1.0f,
     };
     vkCmdSetViewport(cb, 0, 1, &vp);
+
+    VkRenderingAttachmentInfo colorAttachment{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = data.target.get<egn::vk::Image>().view,
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue{ .color{
+            { 0.0f, 0.0f, 0.0f, 0.0f },
+        } },
+    };
+
+    VkRenderingInfo renderingInfo{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = {
+            .offset = {0, 0},
+            .extent = {dimensions.width, dimensions.height},
+        },
+        .layerCount = 1,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &colorAttachment,
+        .pDepthAttachment = nullptr,
+    };
+    vkCmdBeginRendering(cb, &renderingInfo);
     for(int i = 0; i < ca.length; i++) {
         Clay_RenderCommand const &cmd = ca.internalArray[i];
         draw(cb, cmd, data, i == ca.length - 1, passData);
     }
+    vkCmdEndRendering(cb);
+}
+static constexpr std::string_view getClayErrorString(Clay_ErrorType type) {
+    switch(type) {
+        case CLAY_ERROR_TYPE_TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED: return "TEXT_MEASUREMENT_FUNCTION_NOT_PROVIDED";
+        case CLAY_ERROR_TYPE_ARENA_CAPACITY_EXCEEDED: return "ARENA_CAPACITY_EXCEEDED";
+        case CLAY_ERROR_TYPE_ELEMENTS_CAPACITY_EXCEEDED: return "ELEMENTS_CAPACITY_EXCEEDED";
+        case CLAY_ERROR_TYPE_TEXT_MEASUREMENT_CAPACITY_EXCEEDED: return "TEXT_MEASUREMENT_CAPACITY_EXCEEDED";
+        case CLAY_ERROR_TYPE_DUPLICATE_ID: return "DUPLICATE_ID";
+        case CLAY_ERROR_TYPE_FLOATING_CONTAINER_PARENT_NOT_FOUND: return "FLOATING_CONTAINER_PARENT_NOT_FOUND";
+        case CLAY_ERROR_TYPE_PERCENTAGE_OVER_1: return "PERCENTAGE_OVER_1";
+        case CLAY_ERROR_TYPE_INTERNAL_ERROR: return "INTERNAL_ERROR";
+        case CLAY_ERROR_TYPE_UNBALANCED_OPEN_CLOSE: return "UNBALANCED_OPEN_CLOSE";
+        case CLAY_ERROR_TYPE_HASH_MAP_CAPACITY_EXCEEDED: return "HASH_MAP_CAPACITY_EXCEEDED";
+        default: return "UNKNOWN";
+    }
+}
+static void handleClayError(Clay_ErrorData errorData) {
+    LOG_ERROR("Clay {} error: {}", getClayErrorString(errorData.errorType), errorData.errorText.chars);
 }
 
-void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std::string const &name) {
+void egn::addUiRenderPass(rg::RenderGraphBuilder &builder, std::string const &dst, std::string const &name) {
+    static bool isClayInitialized = false;
+
+    if(!isClayInitialized) {
+        // Note: malloc is only used here as an example, any allocator that provides
+        // a pointer to addressable memory of at least totalMemorySize will work
+        uint64_t totalMemorySize = Clay_MinMemorySize();
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(totalMemorySize, malloc(totalMemorySize));
+
+        // Note: screenWidth and screenHeight will need to come from your environment, Clay doesn't handle window related tasks
+        Clay_Initialize(arena, (Clay_Dimensions) { }, (Clay_ErrorHandler) { handleClayError });
+
+        isClayInitialized = true;
+    }
+
     builder.addPass(rg::makePass<RenderData>(
         name,
         VK_QUEUE_GRAPHICS_BIT,
@@ -481,6 +577,7 @@ void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std
                 passData.quadPipeline = makePipeline(*renderer.registry, renderer.device->device, "ui/rect.glsl", {
                     .dynamicState = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR},
                     .input = {
+                        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN,
                     },
                     .attachments = {
                         .color = {getImageFormat(passData.target, egn::MAIN_IMAGE_INFO.imageInfo.format)},
@@ -501,23 +598,27 @@ void egn::addUiPass(rg::RenderGraphBuilder &builder, std::string const &dst, std
             assert(passData.quadPipeline.valid());
             passData.instances.reserve(4098);
         },
-        [&](VkCommandBuffer cb, RenderData &passData, void *pRenderer) {
+        [&, name](VkCommandBuffer cb, RenderData &passData, void *pRenderer) {
             PassData &renderer = *static_cast<PassData *>(pRenderer);
 
-            auto targets = renderer.registry->view<UiTarget>();
-            if(!targets.empty()) {
+            auto targets = renderer.registry->view<ui::Target>();
+            auto it = std::ranges::find_if(targets.begin(), targets.end(), [&](auto const &e) { return e.template get<ui::Target>().name == name; });
+            if(it != targets.end()) {
                 auto const &dimensions = passData.target.get<vk::Image>().createInfo.image.dimensions;
                 Clay_SetLayoutDimensions(Clay_Dimensions{ static_cast<float>(dimensions.width), static_cast<float>(dimensions.height) });
-                // TODO: input
-                // Clay_SetPointerState(Clay_Vector2{ mousePositionX, mousePositionY }, isMouseDown);
-                // Clay_UpdateScrollContainers(true, (Clay_Vector2) { mouseWheelX, mouseWheelY }, deltaTime);
+                Clay_SetPointerState(Clay_Vector2{ 0, 0 }, false);
+                Clay_UpdateScrollContainers(true, (Clay_Vector2) { 0, 0 }, renderer.deltatime);
 
                 Clay_BeginLayout();
 
-                processElement(passData.target);
+                for(auto e : targets) {
+                    processElement(e);
+                }
                 Clay_RenderCommandArray ca = Clay_EndLayout(renderer.deltatime);
 
                 draw(cb, ca, passData, renderer);
+            } else {
+                LOG_WARN("Ui renderer {} has no target! {}", name, targets);
             }
         }
     ));

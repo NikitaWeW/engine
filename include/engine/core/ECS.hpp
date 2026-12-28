@@ -186,6 +186,9 @@ public:
     constexpr operator EntityWrapper();
 
     inline constexpr bool operator==(Entity const &o) const {
+        if(!valid() && !o.valid()) {
+            return true;
+        }
         return mEntity == o.mEntity && pReg() == o.pReg() && mVersion == o.mVersion;
     }
     inline constexpr bool operator<(Entity const &o) const {
@@ -229,19 +232,24 @@ public:
     /// @brief Set the entity's debug name.
     void name(std::string_view string);
 
-    Entity parent() const;
     void parent(Entity e);
-    std::set<Entity> const &children() const;
+    Entity parent() const;
+    Entity child() const;
+    Entity next() const;
 
     // Returns the hash of the entity ids
     size_t unique() const;
 };
 
+// https://ajmmertens.medium.com/building-an-ecs-data-oriented-hierarchies-62fb2847d100
 struct Hierarchy {
     Entity parent;
-    // Trust me, this is the least complicated approach
-    // https://ajmmertens.medium.com/building-an-ecs-data-oriented-hierarchies-62fb2847d100
-    std::set<Entity> children;
+
+    Entity firstChild;
+    Entity lastChild;
+
+    Entity nextSibling;
+    Entity prevSibling;
 };
 struct RootNode { };
 
@@ -419,12 +427,10 @@ template <> struct std::hash<egn::Entity> {
 
 template <typename... Components_t> inline egn::Entity egn::Registry::create() {
     Entity e{ this, getReg().create<Components_t...>() };
-    e.parent(INVALID_ENTITY);
     return e;
 }
 template <typename... Components_t> inline egn::Entity egn::Registry::create(Components_t &&...components) {
     Entity e{ this, getReg().create(std::forward<Components_t>(components)...) };
-    e.parent(INVALID_ENTITY);
     return e;
 }
 inline void egn::Registry::destroy(Entity const &entity) {
@@ -579,33 +585,75 @@ inline egn::Entity egn::Entity::parent() const {
     }
     return INVALID_ENTITY;
 }
+
+// And I said:
+// HEY YEY AAEY AAAEYAEYAA
+// I said hey, 
+//             what's going oon?
 inline void egn::Entity::parent(Entity e) {
     ECS_ASSERT(valid(), "Invalid entity!");
-    if(!valid()) {
+    ECS_ASSERT(*this != e, "do you even know how to code you're a fucking disgrace change your major man etc"); // lol jk
+
+    if(!contains<Hierarchy>() && !e) {
+        return;
+    }
+    
+    auto &hierarchy = try_emplace<Hierarchy>();
+
+    if(!hierarchy.parent && !e) {
         return;
     }
 
-    auto &hierarchy = try_emplace<Hierarchy>();
     if(hierarchy.parent) {
-        hierarchy.parent.get<Hierarchy>().children.erase(*this);
+        auto &parentHierarchy = hierarchy.parent.get<Hierarchy>();
+        if(parentHierarchy.firstChild == *this) {
+            parentHierarchy.firstChild = hierarchy.nextSibling;
+        }
+        if(parentHierarchy.lastChild == *this) {
+            parentHierarchy.lastChild = hierarchy.prevSibling;
+        }
     }
+
+    if(hierarchy.prevSibling) {
+        hierarchy.prevSibling.get<Hierarchy>().nextSibling = hierarchy.nextSibling;
+    }
+    if(hierarchy.nextSibling) {
+        hierarchy.nextSibling.get<Hierarchy>().prevSibling = hierarchy.prevSibling;
+    }
+
     if(e) {
-        e.try_emplace<Hierarchy>().children.insert(*this);
-        e.try_erase<RootNode>();
-    } else if(hierarchy.children.empty()) {
+        hierarchy.parent = e;
+        auto &parentHierarchy = e.try_emplace<Hierarchy>();
+        if(!parentHierarchy.firstChild) {
+            parentHierarchy.firstChild = *this;
+        }
+        if(parentHierarchy.lastChild) {
+            parentHierarchy.lastChild.get<Hierarchy>().nextSibling = *this;
+        }
+        parentHierarchy.lastChild = *this;
+        try_erase<RootNode>();
+    } else if(!hierarchy.firstChild) {
         erase<Hierarchy>();
     } else {
         hierarchy.parent = INVALID_ENTITY;
-    }
-
-    if(!e) {
         try_emplace<RootNode>();
     }
 }
-inline std::set<egn::Entity> const &egn::Entity::children() const {
-    ECS_ASSERT(valid(), "Invalid entity!");
-    ECS_ASSERT(contains<Hierarchy>(), "Entity is not in the hierarchy!");
-    return get<Hierarchy>().children;
+inline egn::Entity egn::Entity::next() const {
+    if(!valid() || !contains<Hierarchy>()) {
+        return INVALID_ENTITY;
+    }
+
+
+    return get<Hierarchy>().nextSibling;
+}
+inline egn::Entity egn::Entity::child() const {
+    if(!valid() || !contains<Hierarchy>()) {
+        return INVALID_ENTITY;
+    }
+
+
+    return get<Hierarchy>().firstChild;
 }
 inline size_t egn::Entity::unique() const {
     // clang-format off
