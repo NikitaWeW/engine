@@ -99,13 +99,11 @@ inline std::string printTexture(egn::Entity e) {
     return ss.str();
 }
 inline egn::Entity loadTexture(egn::Registry &reg, std::string_view path, bool required = true, bool flip = false) {
-    static egn::TextureLoader loader(reg);
-
     egn::TextureLoaderOptions options{
         .flip = flip,
         .desiredChannels = 4,
     };
-    auto eTexture = egn::Entity{ &reg, loader.loadFromFile(path, options) };
+    auto eTexture = egn::Entity{ &reg, egn::loadImageFromFile(path, reg, options) };
     if(!required && !eTexture.valid())
         return eTexture;
     if(required && !eTexture.valid()) {

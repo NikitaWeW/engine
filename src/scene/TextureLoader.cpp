@@ -1,13 +1,9 @@
 #include "engine/scene/Loaders.hpp"
 #include "engine/io/Logging.hpp"
 #include "stb_image.h"
-#include "glm/gtc/integer.hpp"
 
 using namespace egn;
 
-TextureLoader::TextureLoader(Registry &reg) {
-    mReg = &reg;
-}
 static Entity makeImage(unsigned char *buff, unsigned width, unsigned height, unsigned numChannels, Registry &reg, std::string_view path) {
     if(!buff) {
         LOG_ERROR("failed to load texture: \"{}\"!: {}", path, stbi_failure_reason());
@@ -41,10 +37,8 @@ static Entity makeImage(unsigned char *buff, unsigned width, unsigned height, un
 
     return e;
 }
-Entity TextureLoader::loadFromFile(std::string_view path, TextureLoaderOptions options) {
-    assert(mReg && "Uninitialized TextureLoader!");
-
-    for(auto e_texture : mReg->view<Texture>())
+Entity egn::loadImageFromFile(std::string_view path, Registry &reg, TextureLoaderOptions options) {
+    for(auto e_texture : reg.view<Texture>())
         if(e_texture.get<Texture>().path == path)
             return e_texture;
 
@@ -54,11 +48,9 @@ Entity TextureLoader::loadFromFile(std::string_view path, TextureLoaderOptions o
     if(options.desiredChannels != 0)
         numChannels = options.desiredChannels;
 
-    return makeImage(buff, width, height, numChannels, *mReg, path);
+    return makeImage(buff, width, height, numChannels, reg, path);
 }
-Entity TextureLoader::loadFromMemory(void const *data, size_t size, TextureLoaderOptions options) {
-    assert(mReg && "Uninitialized TextureLoader!");
-
+Entity egn::loadImageFromMemory(void const *data, size_t size, Registry &reg, TextureLoaderOptions options) {
     int width = 0, height = 0, numChannels = 0;
     stbi_set_flip_vertically_on_load(options.flip);
     unsigned char *buff = stbi_load_from_memory(static_cast<unsigned char const *>(data), size, &width, &height, &numChannels,
@@ -66,5 +58,5 @@ Entity TextureLoader::loadFromMemory(void const *data, size_t size, TextureLoade
     if(options.desiredChannels != 0)
         numChannels = options.desiredChannels;
 
-    return makeImage(buff, width, height, numChannels, *mReg, "");
+    return makeImage(buff, width, height, numChannels, reg, "");
 }

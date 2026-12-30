@@ -394,7 +394,6 @@ static void normalizeWeights(Mesh::Geometry &geometry) {
 struct egn::ModelLoaderImpl {
     Material mDefaultMaterial;
     ModelLoaderOptions mOptions;
-    TextureLoader mTextureLoader;
 
     uint mFlags = 0; // Assimp flags used when loading
     aiScene const *mScene = nullptr;
@@ -568,7 +567,7 @@ void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureT
     if(embedded) {
         if(embedded->mHeight == 0) {
             MODEL_LOADER_TRACE("Loading embedded compressed texture \"{}\"", embedded->mFilename.C_Str());
-            out = mTextureLoader.loadFromMemory(embedded->pcData, embedded->mWidth, mOptions.textureOptions);
+            out = loadImageFromMemory(embedded->pcData, embedded->mWidth, *mRegistry, mOptions.textureOptions);
             out.get<Texture>().path = embedded->mFilename.C_Str();
         } else {
             MODEL_LOADER_TRACE("Loading embedded raw texture \"{}\"", embedded->mFilename.C_Str());
@@ -578,7 +577,7 @@ void ModelLoaderImpl::loadMaterialTexture(aiMaterial const *material, aiTextureT
         std::string filepath = directory + '/' + str.C_Str();
 
         MODEL_LOADER_TRACE("Loading file texture \"{}\"", filepath);
-        out = mTextureLoader.loadFromFile(filepath, mOptions.textureOptions);
+        out = loadImageFromFile(filepath, *mRegistry, mOptions.textureOptions);
     }
 
     if(out && type == aiTextureType_DIFFUSE) {
@@ -813,7 +812,6 @@ Entity ModelLoaderImpl::load() {
 
 ModelLoader::ModelLoader(Registry &reg) {
     mImpl = new ModelLoaderImpl{ reg };
-    mImpl->mTextureLoader = TextureLoader{ *mImpl->mRegistry };
 }
 ModelLoader::ModelLoader(ModelLoader const &o) {
     *this = o;

@@ -238,7 +238,7 @@ static void processElement(egn::Entity e) {
     }
 
     for(auto i = e.child(); i.valid(); i = i.next()) {
-        if(e.contains<egn::ui::Element>()) {
+        if(i.contains<egn::ui::Element>()) {
             processElement(i);
         }
     }
@@ -611,9 +611,8 @@ void egn::addUiRenderPass(rg::RenderGraphBuilder &builder, std::string const &ds
 
                 Clay_BeginLayout();
 
-                for(auto e : targets) {
-                    processElement(e);
-                }
+                processElement(*it);
+
                 Clay_RenderCommandArray ca = Clay_EndLayout(renderer.deltatime);
 
                 draw(cb, ca, passData, renderer);

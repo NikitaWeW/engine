@@ -102,9 +102,12 @@ set(ENGINE_SOURCE
 )
 add_library(engine ${ENGINE_SOURCE})
 add_subdirectory(nicecs)
-target_link_libraries(engine PUBLIC spdlog nicecs::ecs glm assimp meshoptimizer cpptrace::cpptrace nlohmann_json::nlohmann_json Tracy::TracyClient)
-target_link_libraries(engine PUBLIC glfw volk GPUOpen::VulkanMemoryAllocator)
-target_link_libraries(engine PUBLIC glslang::glslang glslang::glslang-default-resource-limits spirv-reflect-static SPIRV-Headers SPIRV-Tools slang::slang)
+# Core
+target_link_libraries(engine PUBLIC nicecs::ecs)
+# Vulkan
+target_link_libraries(engine PUBLIC glfw volk GPUOpen::VulkanMemoryAllocator glslang::glslang glslang::glslang-default-resource-limits spirv-reflect-static SPIRV-Headers SPIRV-Tools slang::slang)
+# Util
+target_link_libraries(engine PUBLIC spdlog glm assimp meshoptimizer cpptrace::cpptrace nlohmann_json::nlohmann_json Tracy::TracyClient msdfgen::msdfgen-core)
 target_compile_definitions(engine PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_ENABLE_EXPERIMENTAL)
 target_include_directories(engine PUBLIC "include")
 target_include_directories(engine PUBLIC "vendor")

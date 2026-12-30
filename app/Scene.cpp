@@ -94,22 +94,38 @@ void scene::TestScene::setup(egn::Registry &reg) {
     mEventListener.get<egn::WindowEventListener>().window = window;
 
     auto root = reg.create();
-    root.name("root ui");
+    root.name("ui root");
     root.emplace<egn::ui::Target>();
     root.emplace<egn::ui::Element>();
-    root.emplace<egn::ui::BackgroundColor>(glm::vec4(0.0f, 0.5f, 0.1f, 0.75f));
     root.emplace<egn::ui::Layout>(egn::ui::Layout{
+        .sizing = {
+            .width = {{}, egn::ui::Layout::SizingAxis::Type::Grow},
+            .height = {{}, egn::ui::Layout::SizingAxis::Type::Grow},
+        },
+        .childAlignment = {
+            .x = egn::ui::Layout::ChildAlignment::X::Right,
+            .y = egn::ui::Layout::ChildAlignment::Y::Bottom,
+        },
+        .direction = egn::ui::Layout::Direction::LeftToRight,
+    });
+
+    auto container = reg.create();
+    container.name("ui container");
+    container.parent(root);
+    container.emplace<egn::ui::Element>();
+    container.emplace<egn::ui::BackgroundColor>(glm::vec4(0.0f, 0.5f, 0.1f, 0.75f));
+    container.emplace<egn::ui::Layout>(egn::ui::Layout{
         .sizing = {
             .width = {{.percent = 0.5}, egn::ui::Layout::SizingAxis::Type::Percent},
             .height = {{.percent = 0.5}, egn::ui::Layout::SizingAxis::Type::Percent},
         },
-        .direction = egn::ui::Layout::Direction::TopToBottom,
+        .direction = egn::ui::Layout::Direction::LeftToRight,
     });
 
 
     auto box1 = reg.create();
     box1.name("ui box 1");
-    box1.parent(root);
+    box1.parent(container);
     box1.emplace<egn::ui::Element>();
     box1.emplace<egn::ui::Layout>(egn::ui::Layout{
         .sizing = {
@@ -121,7 +137,7 @@ void scene::TestScene::setup(egn::Registry &reg) {
 
     auto box2 = reg.create();
     box2.name("ui box 2");
-    box2.parent(root);
+    box2.parent(container);
     box2.emplace<egn::ui::Element>();
     box2.emplace<egn::ui::Layout>(egn::ui::Layout{
         .sizing = {
