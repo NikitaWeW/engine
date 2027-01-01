@@ -57,10 +57,10 @@ layout(location=0) in VS_OUT {
 void main() {
     oColor = hex4(0xFFFFFFFF);
 
-    float falloff = smoothstep(1.0, 0.0, length(fs_in.fragmentPosition.xz - fs_in.cameraPosition.xz) / gridSize); // fade the grid
+    float falloff = smoothstep(1.0, 0.0, length(fs_in.fragmentPosition.xz - fs_in.cameraPosition.xz) / (gridSize - gridSize / uvTiling * 1.414)); // fade the grid
     falloff *= smoothstep(0.0, 1.0, length(fs_in.fragmentPosition - fs_in.cameraPosition) * 2.5);
     oColor.a = 
-        grid(0.01, uvTiling * 10 * fs_in.texCoord) + 
+        grid(0.01, uvTiling * 10 * fs_in.texCoord) +
         grid(0.003, uvTiling * 1 * fs_in.texCoord);
     oColor.a *= falloff;
 }

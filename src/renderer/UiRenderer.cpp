@@ -617,7 +617,7 @@ void egn::addUiRenderPass(rg::RenderGraphBuilder &builder, std::string const &ds
 
                 draw(cb, ca, passData, renderer);
             } else {
-                LOG_WARN("Ui renderer {} has no target! {}", name, targets);
+                // LOG_WARN("Ui renderer {} has no target! {}", name, targets);
             }
         }
     ));

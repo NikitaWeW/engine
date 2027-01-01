@@ -1,6 +1,7 @@
 #include "engine/scene/Loaders.hpp"
 #include "engine/io/Logging.hpp"
 #include "stb_image.h"
+#include "glm/gtc/integer.hpp"
 
 using namespace egn;
 

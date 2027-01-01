@@ -218,6 +218,33 @@ struct Border {
 
 // Component
 struct Text {
+    enum class WrapMode {
+        None,
+        Newline,
+        Whitespace,
+        Character,
+    };
+    enum class Alignment {
+        Left,
+        Center,
+        Right,
+    };
+
+    glm::vec4 color;
+
+    Entity font;
+    // Controls the size of the font.
+    uint16_t fontSize;
+    // Controls extra horizontal spacing between characters.
+    uint16_t letterSpacing;
+    // Controls additional vertical space between wrapped lines of text.
+    uint16_t lineHeight;
+    // Values for the variation axis tags.
+    std::map<std::string, uint32_t> variation;
+    // Controls how text "wraps", that is how it is broken into multiple lines when there is insufficient horizontal space.
+    WrapMode wrapMode;
+    // Controls how wrapped lines of text are horizontally aligned within the outer text bounding box.
+    Alignment textAlignment;
 
 };
 

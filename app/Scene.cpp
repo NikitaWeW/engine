@@ -95,7 +95,7 @@ void scene::TestScene::setup(egn::Registry &reg) {
 
     auto root = reg.create();
     root.name("ui root");
-    root.emplace<egn::ui::Target>();
+    // root.emplace<egn::ui::Target>();
     root.emplace<egn::ui::Element>();
     root.emplace<egn::ui::Layout>(egn::ui::Layout{
         .sizing = {

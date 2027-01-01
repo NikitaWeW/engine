@@ -2,6 +2,8 @@
 // authored from 2009-2021 by Sean Barrett / RAD Game Tools
 //
 // =======================================================================
+// Modified by me for my purposes
+// =======================================================================
 //
 //    NO SECURITY GUARANTEE -- DO NOT USE THIS ON UNTRUSTED FONT FILES
 //
@@ -698,6 +700,8 @@ struct stbtt_pack_context {
 //
 //
 
+STBTT_DEF unsigned int stbtt_find_table(stbtt_fontinfo const *info, const char *tag);
+
 STBTT_DEF int stbtt_GetNumberOfFonts(const unsigned char *data);
 // This function will determine the number of fonts in a font file.  TrueType
 // collection (.ttc) files may contain multiple fonts, while TrueType font
@@ -1061,6 +1065,8 @@ STBTT_DEF const char *stbtt_GetFontNameString(const stbtt_fontinfo *font, int *l
 STBTT_DEF int stbtt_GetFontNameDefault(const stbtt_fontinfo *font, char *output_buffer, unsigned long long output_buffer_len);
 // return the default english full name of the font as utf-8
 
+STBTT_DEF int stbtt_GetName(const stbtt_fontinfo *info, int nameID, char *output_buffer, unsigned long long output_buffer_len);
+
 enum { // platformID
    STBTT_PLATFORM_ID_UNICODE   =0,
    STBTT_PLATFORM_ID_MAC       =1,
@@ -1335,6 +1341,11 @@ static stbtt_uint32 stbtt__find_table(stbtt_uint8 *data, stbtt_uint32 fontstart,
    }
    return 0;
 }
+STBTT_DEF unsigned int stbtt_find_table(stbtt_fontinfo const *info, const char *tag) 
+{
+   return stbtt__find_table(info->data, info->fontstart, tag);
+}
+
 
 static int stbtt_GetFontOffsetForIndex_internal(unsigned char *font_collection, int index)
 {
@@ -5037,51 +5048,58 @@ STBTT_DEF int stbtt__ConvertUTF16BEtoUTF8(char *buffer, size_t buffer_len, unsig
    return i+1;
 }
 
+STBTT_DEF int stbtt_GetName(const stbtt_fontinfo *info, int nameID, char *output_buffer, unsigned long long output_buffer_len) 
+{
+    stbtt_int32 i, count, stringOffset;
+    stbtt_uint8 *fc = font->data;
+    stbtt_uint32 offset = font->fontstart;
+    stbtt_uint32 nm = stbtt__find_table(fc, offset, "name");
+    if(!nm)
+        return -1;
+
+    count = ttUSHORT(fc + nm + 2);
+    stringOffset = nm + ttUSHORT(fc + nm + 4);
+    for(i = 0; i < count; ++i) {
+        char *str;
+        stbtt_uint16 platformId;
+        stbtt_uint16 encodingId;
+        stbtt_uint16 languageId;
+        size_t length;
+        stbtt_uint32 loc = nm + 6 + 12 * i;
+        if(ttUSHORT(fc + loc + 6) != nameID)
+            continue;
+        platformId = ttUSHORT(fc + loc + 0);
+        encodingId = ttUSHORT(fc + loc + 2);
+        languageId = ttUSHORT(fc + loc + 4);
+        if(!(platformId == STBTT_PLATFORM_ID_MAC && languageId == STBTT_MAC_LANG_ENGLISH) &&
+            !(platformId == STBTT_PLATFORM_ID_MICROSOFT && languageId == STBTT_MS_LANG_ENGLISH))
+            continue;
+
+        length = ttUSHORT(fc + loc + 8);
+        str = (char *) (fc + stringOffset + ttUSHORT(fc + loc + 10));
+        if(platformId == STBTT_PLATFORM_ID_UNICODE || (platformId == STBTT_PLATFORM_ID_MICROSOFT && (encodingId == 1 || encodingId == 10)))
+            return stbtt__ConvertUTF16BEtoUTF8(buffer, buffer_len, (unsigned char *) str, length);
+        else {
+            if(buffer == NULL)
+                return (int) length;
+
+            if(length < buffer_len) {
+                memcpy(buffer, str, length);
+                buffer[length] = 0;
+                return (int) length;
+            } else {
+                memcpy(buffer, str, buffer_len - 1);
+                buffer[buffer_len - 1] = 0;
+                return (int) length;
+            }
+        }
+    }
+    return -1;
+}
 // Returns the english full name of the font as UTF-8
 STBTT_DEF int stbtt_GetFontNameDefault(const stbtt_fontinfo *font, char *buffer, unsigned long long buffer_len)
 {
-   stbtt_int32 i,count,stringOffset;
-   stbtt_uint8 *fc = font->data;
-   stbtt_uint32 offset = font->fontstart;
-   stbtt_uint32 nm = stbtt__find_table(fc, offset, "name");
-   if (!nm) return -1;
-
-   count = ttUSHORT(fc+nm+2);
-   stringOffset = nm + ttUSHORT(fc+nm+4);
-   for (i=0; i < count; ++i) {
-      char* str;
-      stbtt_uint16 platformId;
-      stbtt_uint16 encodingId;
-      stbtt_uint16 languageId;
-      size_t length;
-      stbtt_uint32 loc = nm + 6 + 12 * i;
-      if (ttUSHORT(fc+loc+6) != 4) continue;
-      platformId = ttUSHORT(fc+loc+0);
-      encodingId = ttUSHORT(fc+loc+2);
-      languageId = ttUSHORT(fc+loc+4);
-      if (!(platformId == STBTT_PLATFORM_ID_MAC && languageId == STBTT_MAC_LANG_ENGLISH) && !(platformId == STBTT_PLATFORM_ID_MICROSOFT && languageId == STBTT_MS_LANG_ENGLISH))
-          continue;
-
-      length = ttUSHORT(fc+loc+8);
-      str = (char *) (fc+stringOffset+ttUSHORT(fc+loc+10));
-      if (platformId == STBTT_PLATFORM_ID_UNICODE || (platformId == STBTT_PLATFORM_ID_MICROSOFT && (encodingId == 1 || encodingId == 10)))
-          return stbtt__ConvertUTF16BEtoUTF8(buffer, buffer_len, (unsigned char *) str, length);
-      else {
-         if (buffer == NULL)
-            return (int) length;
-
-         if (length < buffer_len) {
-            memcpy(buffer, str, length);
-            buffer[length] = 0;
-            return (int) length;
-         } else {
-            memcpy(buffer, str, buffer_len-1);
-            buffer[buffer_len-1] = 0;
-            return (int) length;
-         }
-      }
-   }
-   return -1;
+   return stbtt_GetName(font, 4, buffer, buffer_len);
 }
 
 static int stbtt__matchpair(stbtt_uint8 *fc, stbtt_uint32 nm, stbtt_uint8 *name, stbtt_int32 nlen, stbtt_int32 target_id, stbtt_int32 next_id)
